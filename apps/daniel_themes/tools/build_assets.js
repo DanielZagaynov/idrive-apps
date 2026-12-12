@@ -329,11 +329,15 @@ function bakeFuel(plate, f, dir) {
     for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
             const s = px(0, x, y), a = img.data[s + 3] / 255, cx = f.x + x, cy = f.y + y;
-            const fills = img.data[px(2, x, y) + 3] && img.data[px(1, x, y) + 3] > 128;
+            const fills = img.data[px(2, x, y) + 3] ? img.data[px(1, x, y) + 3] / 255 : 0;
             if (img.data[px(2, x, y) + 3]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
             if (cx < 0 || cy < 0 || cx >= plate.width || cy >= plate.height) continue;
             const d = (cy * plate.width + cx) * 4;
-            if (fills) { plate.data[d] = 18; plate.data[d + 1] = 11; plate.data[d + 2] = 7; plate.data[d + 3] = 255; }   // dark where it is empty, as in the design
+            if (fills) {   // dark where it is empty, as in the design, as soft as the fill's own edge (the right side fades)
+                const ab0 = plate.data[d + 3] / 255, ao0 = fills + ab0 * (1 - fills), dk = [18, 11, 7];
+                for (let k = 0; k < 3; k++) plate.data[d + k] = Math.round((dk[k] * fills + plate.data[d + k] * ab0 * (1 - fills)) / ao0);
+                plate.data[d + 3] = Math.round(ao0 * 255);
+            }
             if (!a) continue;
             const ab = plate.data[d + 3] / 255, ao = a + ab * (1 - a);
             for (let k = 0; k < 3; k++) plate.data[d + k] = Math.round((img.data[s + k] * a + plate.data[d + k] * ab * (1 - a)) / ao);

@@ -163,16 +163,16 @@
       "bold": 3
     },
     "range": {
-      "x": 39.3,
-      "y": 643.4,
-      "capHeight": 14,
+      "x": 51.2,
+      "y": 651.6,
+      "capHeight": 17.8,
       "align": "right",
       "color": "#fff0d2",
       "box": [
         0,
-        631,
-        44,
-        25
+        637,
+        56,
+        31
       ],
       "stretch": 1.05,
       "bold": 1
@@ -204,8 +204,8 @@
   "fuel": {
     "fill": "fuel_fill.png",
     "vals": "fuel_vals.png",
-    "x": 9,
-    "y": 508,
+    "x": 14,
+    "y": 481,
     "tankL": 59
   },
   "needle": {

@@ -36,7 +36,7 @@ open.
   drive mode, outside temperature) and leaves BMW's oil temperature gauge
   (bottom right) showing; the map in the middle fades into it over 80 px.
 - Christmas Wood has its own fuel gauge in BMW's spot (bottom left), the
-  owner's design (Gauge-variable-fill.html), baked at 4x the cluster size into
+  owner's design (Gauge-wide-fade.html, its right side fading out), at the size of BMW's own gauge, baked at 4x the cluster size into
   assets/christmas_fuel_bake.png (averaged down by the build): the wood fills up like the tank and the
   channel with it, from the litres in the tank (KombiIF
   `statusRangeTankStatus`, of a 59 l tank), with the range in miles under it
