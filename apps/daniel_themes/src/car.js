@@ -1,11 +1,11 @@
 'use strict';
 /**
- * car.js - speed, engine rpm and gear from the car's SOME/IP fields, scaled
+ * car.js - speed, engine rpm, gear, fuel in the tank and range from the car's SOME/IP fields, scaled
  * as BMW scales them (the same fields and factors as idrive7-apps'
  * kit/runtime/car.js), with how fresh each one is.
  *
  *   const car = new Car(someipBuilders, logger);
- *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage }
+ *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage, fuelL, rangeKm }
  *   car.fresh('speedKmh')                 // read within STALE_MS
  *   car.start(); ... car.stop();
  *
@@ -58,6 +58,7 @@ function scaled(kind, raw) {
 const VEHICLE2 = 'de.bmw.infotainment.vehicle.Vehicle2';
 const CDS = 'de.bmw.infotainment.vehicle.CDS';
 const VEHICLE_INFO = 'de.bmw.infrastructure.VehicleInformation';
+const KOMBI = 'de.bmw.infotainment.KombiIF';
 
 /* interface -> field -> (car, value) */
 const FIELDS = {
@@ -68,6 +69,15 @@ const FIELDS = {
         statusEngineSpeed2: (car, v) => {
             const r = scaled('rpm', v && v.actualValueRPMEngineCrankshaft);
             car._put('rpm', r !== null && r < ENGINE_STOPPED_RPM ? 0 : r);
+        }
+    },
+    /* the cluster's own fuel figures (as idrive7-apps' live_data): litres
+     * in the tank (255: none) and range in km (4095: none) */
+    [KOMBI]: {
+        statusRangeTankStatus: (car, v) => {
+            const l = v && v.fluidLevelFuelTank, r = v && v.range;
+            if (typeof l === 'number' && l >= 0 && l < 255) car._put('fuelL', l);
+            if (typeof r === 'number' && r >= 0 && r < 4095) car._put('rangeKm', r);
         }
     },
     [VEHICLE_INFO]: {
@@ -114,7 +124,8 @@ class Car extends EventEmitter {
     }
 
     data() {
-        return { speedKmh: this.values.speedKmh, rpm: this.values.rpm, gear: this.values.gear, stage: this.values.stage };
+        const v = this.values;
+        return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, fuelL: v.fuelL, rangeKm: v.rangeKm };
     }
 
     /* Came within STALE_MS; or, for a field no read ever answered, came at all. */

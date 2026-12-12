@@ -33,15 +33,21 @@ open.
 - The needles glide to each new reading of speed and rpm rather than jump
   to it; the gear shows as D1-D9 while the gearbox reports it.
 - Christmas Wood stops just above BMW's bottom row (range, clock, street,
-  drive mode, outside temperature) and leaves BMW's own fuel gauge (bottom
-  left) and oil temperature gauge (bottom right) showing; the map in the
-  middle fades into it over 80 px. Its black bands hide BMW's gauges above
-  and below the artwork.
+  drive mode, outside temperature) and leaves BMW's oil temperature gauge
+  (bottom right) showing; the map in the middle fades into it over 80 px.
+- Christmas Wood has its own fuel gauge in BMW's spot (bottom left), the
+  owner's design (Gauge-variable-fill.html), baked at the cluster size into
+  assets/christmas_fuel_bake.png: the wood fills up like the tank and the
+  channel with it, from the litres in the tank (KombiIF
+  `statusRangeTankStatus`, of a 59 l tank), with the range in miles under it
+  ("---" until the car sends one). A theme's "fuel" is optional.
+- Christmas Wood's black bands hide BMW's gauges above and below the
+  artwork.
 - Each plate is sent as two images, one per side, cropped to where it is
   not see-through: cluster-render has 16 MB of picture memory for all its
   clients (an image counting twice), and a theme over it loses layers (in
   0.1.9 the glow bars were missing and a black box showed). tools/check.js
-  fails a theme over 14 MiB.
+  fails a theme over 15 MiB (the limit is 16 MiB).
 - Its tile, **Cluster Themes**, opens one page: what the theme is doing
   ("On the cluster", "Hidden: no speed from the car yet", "Waiting for
   Cluster renderer…"), **Turn theme off / on**, **Turn glow off / on**

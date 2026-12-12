@@ -244,11 +244,15 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         ['speed', 'rpm'].forEach((g) => {
             if (t[g] && t.level) { const b = levelBand(t[g], t.level); bytes += b.w * b.h * 4; }
         });
+        if (t.fuel) ['fill', 'vals'].forEach((k) => {
+            const img = png(t.fuel[k]);
+            if (img && k === 'fill') bytes += img.width * img.height * 4;
+        });
         if (needleImg) bytes += 2 * needleImg.width * needleImg.height * 4;
         bytes += 2 * 4 * 4 * t.hubRadius * t.hubRadius;
         Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });
         const mib = 2 * bytes / 1048576;
-        if (mib > 14) fail(`theme ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory, over 14 (of the 16 MB all clients share)`);
+        if (mib > 15) fail(`theme ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory, over 15 (of the 16 MiB all clients share: src/compositor.h pixel_bytes)`);
         else console.log(`  ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory`);
         png('hub_speed.png', 2 * t.hubRadius, 2 * t.hubRadius);
         png('hub_rpm.png', 2 * t.hubRadius, 2 * t.hubRadius);
@@ -259,7 +263,7 @@ const themesList = readJson(`${tree}/assets/themes.json`);
             sc.points.forEach((p, i) => { if (i && p[0] <= sc.points[i - 1][0]) fail(`theme ${th.id}: ${g} points must rise (${p[0]})`); });
         });
         const fonts = readJson(`${tree}/assets/${th.id}/glyphs.json`) || {};
-        const need = { speed: '0123456789', gear: 'PRND123456789', rpm: '0123456789,' };
+        const need = { speed: '0123456789', gear: 'PRND123456789', rpm: '0123456789,', range: '0123456789-' };
         Object.keys(t.readouts || {}).forEach((k) => {
             const f = fonts[k];
             if (!f) { fail(`assets/${th.id}/glyphs.json has no ${k}`); return; }

@@ -185,11 +185,13 @@ const attrs = {
     statusCarSpeed2: new Attr(() => (car.v.speedKmh === undefined ? undefined : { speedVehicleCentreOfGravity: Math.round(car.v.speedKmh / 0.015625) })),
     statusEngineSpeed2: new Attr(() => (car.v.rpm === undefined ? undefined : { actualValueRPMEngineCrankshaft: Math.round(car.v.rpm / 0.25) })),
     statusGearboxDrive: new Attr(() => (car.v.stage === undefined ? undefined : { statusActualStageDrive: car.v.stage, statusActualGearDrive: car.v.gearWire }), true),
-    DataPowerTrain2: new Attr(() => undefined, true)
+    DataPowerTrain2: new Attr(() => undefined, true),
+    statusRangeTankStatus: new Attr(() => (car.v.fuelL === undefined ? undefined : { fluidLevelFuelTank: car.v.fuelL, range: car.v.rangeKm }))
 };
 const IFACES = {
     'de.bmw.infotainment.vehicle.Vehicle2': ['statusCarSpeed2'],
     'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2'],
+    'de.bmw.infotainment.KombiIF': ['statusRangeTankStatus'],
     'de.bmw.infrastructure.VehicleInformation': ['statusGearboxDrive', 'DataPowerTrain2']
 };
 const someipBuilders = {
@@ -325,8 +327,9 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
 }
 /* What a theme puts on the renderer: its plates, a level per scale, 2
  * needles, 2 hubs, its readouts. */
-const levelCount = () => 2;
-const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + 4 + Object.keys(t.readouts).length;
+const levelCount = () => 2;             // the glow; the fuel fill stays with it off
+const fuelCount = (t) => (t.fuel ? 1 : 0);
+const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + fuelCount(t) + 4 + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }
 
 server.listen(PIPE, () => {
@@ -360,7 +363,7 @@ async function run() {
     await wait(50);
     if (reports.join() !== 'hidden,active,visible') fail(`the app back on top reported: ${reports.join(', ')}`);
 
-    drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2 });
+    drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2, fuelL: 30, rangeKm: 420 });
     await wait(800);
     step('parked, engine idling');
     if (visible() !== layers.size) fail('not all layers visible with a fresh speed');

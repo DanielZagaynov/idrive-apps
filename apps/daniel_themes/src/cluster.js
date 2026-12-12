@@ -7,19 +7,21 @@
  *              side (theme.json "plates": only where it is not see-through, so
  *              the renderer's 16 MB of picture memory holds the rest), sent once
  *   levels     a band along each scale, lit from zero up to the value
- *              (theme.json "level"), redrawn where it changes
+ *              (theme.json "level"), redrawn where it changes; also the
+ *              fuel gauge's fill when the theme has one ("fuel": a picture
+ *              and, per pixel, the fuel fraction from which it shows)
  *   needles    one image each, turned and stretched about its gauge's pivot
  *              so its tip stops just short of the number for the value
  *              (theme.json "points": where each number sits on the scale)
  *   hubs       the artwork's own hub caps, cut out of the plate, over the needles' bases
- *   readouts   speed, gear and rpm text in small images, redrawn when they change
+ *   readouts   speed, gear, rpm and range text in small images, redrawn when they change
  *
  * Nothing shows until show(true); the app shows it only while the car's
  * speed is known and fresh, so a stale speed is never left on the cluster.
  *
  *   const ct = new ClusterTheme(ClusterRender, { app, assets, theme, logger });
  *   ct.load(); ct.start();
- *   ct.update({ speedKmh, rpm, gear, stage }); ct.show(true);
+ *   ct.update({ speedKmh, rpm, gear, stage, fuelL, rangeKm }); ct.show(true);
  */
 const fs = require('fs');
 const path = require('path');
@@ -33,6 +35,7 @@ const TEXT_MS = 250;           // readouts at most 4 times a second
 const MIN_DEG = 0.2;           // smaller needle moves are not sent
 const MIN_SCALE = 0.002;
 const KMH_TO_MPH = 0.621371;
+const KM_TO_MI = 0.621371;
 const LEVEL_MS = 50;           // levels at most 20 times a second
 /* The car sends speed and rpm a few times a second at most: drawn as they
  * come, the needles would jump. Shown values glide towards the newest
@@ -131,7 +134,7 @@ function withCommas(n) {
 
 /* The texts the readouts show for one sample. */
 function texts(theme, d) {
-    const out = { speed: '', gear: '', rpm: '' };
+    const out = { speed: '', gear: '', rpm: '', range: '---' };
     if (typeof d.speedKmh === 'number') {
         const v = theme.speed.unit === 'mph' ? d.speedKmh * KMH_TO_MPH : d.speedKmh;
         out.speed = String(Math.max(0, Math.round(v)));
@@ -142,6 +145,7 @@ function texts(theme, d) {
     else if (d.gear === -1) out.gear = 'R';
     else if (typeof d.gear === 'number' && d.gear > 0 && d.gear < 10) out.gear = String(d.gear);
     if (typeof d.rpm === 'number') out.rpm = withCommas(Math.round(d.rpm / 100) * 100);
+    if (typeof d.rangeKm === 'number') out.range = String(Math.max(0, Math.round(theme.speed.unit === 'mph' ? d.rangeKm * KM_TO_MI : d.rangeKm)));
     return out;
 }
 
@@ -196,6 +200,7 @@ class ClusterTheme extends EventEmitter {
             () => { fonts = JSON.parse(read('glyphs.json').toString('utf8')); },
             () => this._makeLevel('speed'),
             () => this._makeLevel('rpm'),
+            () => { if (this.theme.fuel) this._makeFuel(read); },
             () => Object.keys(this.theme.readouts).forEach((k) => {
                 const r = this.theme.readouts[k];
                 this.readouts[k] = { def: r, font: glyphs.unpack(fonts[k]), w: r.box[2], h: r.box[3],
@@ -203,6 +208,17 @@ class ClusterTheme extends EventEmitter {
             }),
             () => this.log.info(`theme ${this.theme.id}: ${this.theme.name} loaded${this.theme.plateIsRender ? ' (plate is the render: needles drawn twice)' : ''}`)
         ];
+    }
+
+    /* The fuel gauge's fill, shown up to the fuel fraction like a level band:
+     * fuel_fill.png, and fuel_vals.png with each pixel's % (red; alpha 0: never). */
+    _makeFuel(read) {
+        const f = this.theme.fuel, fill = decode(read(f.fill)), vals = decode(read(f.vals));
+        const w = fill.width, h = fill.height, offs = [], vs = [];
+        for (let i = 0; i < w * h; i++) if (vals.data[i * 4 + 3]) { offs.push(i); vs.push(vals.data[i * 4] / 100); }
+        const order = offs.map((_, k) => k).sort((m, n) => vs[m] - vs[n]);
+        const band = { x: f.x, y: f.y, w, h, rgba: fill.data, idx: Int32Array.from(order.map((k) => offs[k])), val: Float32Array.from(order.map((k) => vs[k])), top: 1 };
+        this.levels.fuel = { band, img: Buffer.alloc(w * h * 4), lit: 0 };
     }
 
     _makeLevel(g) {
@@ -301,11 +317,11 @@ class ClusterTheme extends EventEmitter {
 
     update(d) { this.data = d || {}; }
 
-    /* The level bands (the glow) on or off; the rest of the theme stays. */
+    /* The level bands (the glow) on or off; the rest of the theme, the fuel gauge too, stays. */
     levelsOn(on) {
         this.levelsShown = !!on;
         if (!this.cr || !this.shown) return;
-        Object.keys(this.levels).forEach((g) => this.cr.set(this.refs[`level_${g}`], { visible: this.levelsShown }));
+        Object.keys(this.levels).filter((g) => g !== 'fuel').forEach((g) => this.cr.set(this.refs[`level_${g}`], { visible: this.levelsShown }));
     }
 
     show(on) {
@@ -313,7 +329,7 @@ class ClusterTheme extends EventEmitter {
         this.shown = on;
         this.log.info(on ? 'theme on the cluster' : 'theme off the cluster');
         if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this.glide = null; this._tick(); }
-        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (this.levelsShown || k.indexOf('level_') !== 0) }));
+        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (this.levelsShown || k.indexOf('level_') !== 0 || k === 'level_fuel') }));
     }
 
     _tick() {
@@ -338,6 +354,7 @@ class ClusterTheme extends EventEmitter {
             this.lastLevel = now;
             if (this.levels.speed) this._level('speed', spd);
             if (this.levels.rpm) this._level('rpm', rpm);
+            if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);
         }
         if (now - this.lastText >= TEXT_MS) {
             this.lastText = now;

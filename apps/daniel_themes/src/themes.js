@@ -232,7 +232,9 @@ class Themes extends OnlineApp {
             speedKmh: d.speedKmh,
             rpm: car.fresh('rpm') ? d.rpm : undefined,
             gear: car.fresh('gear') ? d.gear : undefined,
-            stage: car.fresh('stage') ? d.stage : undefined
+            stage: car.fresh('stage') ? d.stage : undefined,
+            fuelL: d.fuelL,             // slow, and not a safety matter: the last value stands
+            rangeKm: d.rangeKm
         });
     }
 

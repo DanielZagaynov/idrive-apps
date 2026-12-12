@@ -40,7 +40,7 @@ const FONTS = path.resolve(arg('--fonts') || process.env.THEMES_FONTS ||
     path.join(APP, '..', '..', '..', 'ref-idrive7-apps', 'kit', 'runtime', 'fonts'));
 const ATLAS_SIZE = 200;              // gear_barlow's 200 px size: capitals and digits 140 px tall
 const ATLAS_CAP = 140;
-const CHARS = { speed: '0123456789', gear: 'PRND0123456789', rpm: '0123456789,' };
+const CHARS = { speed: '0123456789', gear: 'PRND0123456789', rpm: '0123456789,', range: '0123456789-' };
 
 function ffmpegPath() {
     const given = arg('--ffmpeg') || process.env.FFMPEG;
@@ -291,6 +291,39 @@ function splitPlate(plate, mid) {
     }).filter(Boolean);
 }
 
+/* A theme's fuel gauge from its bake (theme "fuel": bake, x, y, tankL): three
+ * panels stacked, the gauge empty, the gauge full, and per pixel of that the
+ * fuel % from which it shows (red; alpha 0: never). The empty gauge goes on the
+ * plate (after the window, so it shows whole) over dark where it fills; the full one and the levels,
+ * cropped to where they change, go to fuel_fill.png and fuel_vals.png. */
+function bakeFuel(plate, f, dir) {
+    const img = decode(fs.readFileSync(path.join(APP, f.bake))), W = img.width, H = img.height / 3, px = (k, x, y) => ((k * H + y) * W + x) * 4;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const s = px(0, x, y), a = img.data[s + 3] / 255, cx = f.x + x, cy = f.y + y;
+            const fills = img.data[px(2, x, y) + 3] && img.data[px(1, x, y) + 3] > 128;
+            if (img.data[px(2, x, y) + 3]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+            if (cx < 0 || cy < 0 || cx >= plate.width || cy >= plate.height) continue;
+            const d = (cy * plate.width + cx) * 4;
+            if (fills) { plate.data[d] = 18; plate.data[d + 1] = 11; plate.data[d + 2] = 7; plate.data[d + 3] = 255; }   // dark where it is empty, as in the design
+            if (!a) continue;
+            const ab = plate.data[d + 3] / 255, ao = a + ab * (1 - a);
+            for (let k = 0; k < 3; k++) plate.data[d + k] = Math.round((img.data[s + k] * a + plate.data[d + k] * ab * (1 - a)) / ao);
+            plate.data[d + 3] = Math.round(ao * 255);
+        }
+    }
+    if (f.x + x0 < 0 || f.y + y0 < 0) throw new Error('fuel: the gauge\'s fill is off the cluster');
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, fill = Buffer.alloc(w * h * 4), vals = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++) {
+        img.data.copy(fill, y * w * 4, px(1, x0, y0 + y), px(1, x0 + w, y0 + y));
+        img.data.copy(vals, y * w * 4, px(2, x0, y0 + y), px(2, x0 + w, y0 + y));
+    }
+    writePng(path.join(dir, 'fuel_fill.png'), { width: w, height: h, data: fill });
+    writePng(path.join(dir, 'fuel_vals.png'), { width: w, height: h, data: vals });
+    return { fill: 'fuel_fill.png', vals: 'fuel_vals.png', x: f.x + x0, y: f.y + y0, tankL: f.tankL };
+}
+
 function writePng(file, img) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, encode(img.width, img.height, img.data));
@@ -309,6 +342,7 @@ function buildTheme(src, atlas) {
     writePng(path.join(dir, 'hub_speed.png'), hub(plate, t.speed.pivot[0], t.speed.pivot[1], t.hubRadius));
     writePng(path.join(dir, 'hub_rpm.png'), hub(plate, t.rpm.pivot[0], t.rpm.pivot[1], t.hubRadius));
     seeThrough(plate, t);
+    const fuel = t.fuel ? bakeFuel(plate, t.fuel, dir) : undefined;
     fs.unlinkSync(path.join(dir, 'plate.png'));
     const plates = splitPlate(plate, Math.round((t.speed.pivot[0] + t.rpm.pivot[0]) / 2));
     plates.forEach((p) => writePng(path.join(dir, p.file), p.img));
@@ -317,7 +351,7 @@ function buildTheme(src, atlas) {
     fs.writeFileSync(path.join(dir, 'glyphs.json'), JSON.stringify(fonts));
     const runtime = {
         id: t.id, name: t.name, plateIsRender, plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
-        speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level,
+        speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level, fuel,
         needle: Object.assign({}, t.needle, { pivotX: n.pivotX, pivotY: n.pivotY })
     };
     fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(runtime, null, 2) + '\n');

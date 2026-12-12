@@ -123,6 +123,14 @@
         "statusEngineSpeed2": "rs"
       }
     },
+    "de.bmw.infotainment.KombiIF": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusRangeTankStatus": "rs"
+      }
+    },
     "de.bmw.infrastructure.VehicleInformation": {
       "instances": [
         "1"
