@@ -1,11 +1,11 @@
 'use strict';
 /**
- * car.js - speed, engine rpm and gear from the car's SOME/IP fields, scaled
+ * car.js - speed, engine rpm, gear, fuel in the tank and engine temperatures from the car's SOME/IP fields, scaled
  * as BMW scales them (the same fields and factors as idrive7-apps'
  * kit/runtime/car.js), with how fresh each one is.
  *
  *   const car = new Car(someipBuilders, logger);
- *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage }
+ *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage, fuelL, oilC, coolantC }
  *   car.fresh('speedKmh')                 // read within STALE_MS
  *   car.start(); ... car.stop();
  *
@@ -58,6 +58,10 @@ function scaled(kind, raw) {
 const VEHICLE2 = 'de.bmw.infotainment.vehicle.Vehicle2';
 const CDS = 'de.bmw.infotainment.vehicle.CDS';
 const VEHICLE_INFO = 'de.bmw.infrastructure.VehicleInformation';
+const KOMBI = 'de.bmw.infotainment.KombiIF';
+
+/* Engine temperatures: raw - 48 deg C, 255 none (as idrive7-apps' live_data). Tank: litres, 255 none. */
+const temp = (raw) => (typeof raw === 'number' && raw !== 255 && raw >= 0 ? raw - 48 : null);
 
 /* interface -> field -> (car, value) */
 const FIELDS = {
@@ -68,6 +72,16 @@ const FIELDS = {
         statusEngineSpeed2: (car, v) => {
             const r = scaled('rpm', v && v.actualValueRPMEngineCrankshaft);
             car._put('rpm', r !== null && r < ENGINE_STOPPED_RPM ? 0 : r);
+        },
+        statusEngineTemperature: (car, v) => {
+            car._put('oilC', temp(v && v.temperatureEngineOilDrive));
+            car._put('coolantC', temp(v && v.temperatureEngineDrive));
+        }
+    },
+    [KOMBI]: {
+        statusRangeTankStatus: (car, v) => {
+            const l = v && v.fluidLevelFuelTank;
+            if (typeof l === 'number' && l >= 0 && l < 255) car._put('fuelL', l);
         }
     },
     [VEHICLE_INFO]: {
@@ -114,7 +128,8 @@ class Car extends EventEmitter {
     }
 
     data() {
-        return { speedKmh: this.values.speedKmh, rpm: this.values.rpm, gear: this.values.gear, stage: this.values.stage };
+        const v = this.values;
+        return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, fuelL: v.fuelL, oilC: v.oilC, coolantC: v.coolantC };
     }
 
     /* Came within STALE_MS; or, for a field no read ever answered, came at all. */

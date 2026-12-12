@@ -211,6 +211,7 @@ Object.keys(Car.FIELDS).forEach((iface) => {
     });
 });
 const { decode } = require('../src/png.js');
+const { levelBand } = require('../src/cluster.js');
 const allowRender = process.argv.indexOf('--allow-render-plate') >= 0;
 const warnings = [];
 const assetsDir = path.join(APP, tree, 'assets');
@@ -228,9 +229,28 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         }
     };
     const t = readJson(`${tree}/assets/${th.id}/theme.json`);
-    png('plate.png', 1920, 720);
-    png('needle.png');
+    const needleImg = png('needle.png');
     if (t) {
+        /* The renderer has 16 MB of picture memory for every client, an image
+         * layer counting twice its RGBA size: past it, layers are refused
+         * (on the car: glow bars missing, black boxes). Keep well under. */
+        let bytes = 0;
+        (t.plates || []).forEach((p) => {
+            const img = png(p.file);
+            if (img && (p.x + img.width > 1920 || p.y + img.height > 720)) fail(`assets/${th.id}/${p.file} is off the cluster`);
+            if (img) bytes += img.width * img.height * 4;
+        });
+        if (!(t.plates || []).length) fail(`theme ${th.id}: no plates (node tools/build_assets.js)`);
+        ['speed', 'rpm', 'fuel', 'temp'].forEach((g) => {
+            const lv = t[g] && (t[g].level || t.level);
+            if (t[g] && lv) { const b = levelBand(t[g], lv); bytes += b.w * b.h * 4; }
+        });
+        if (needleImg) bytes += 2 * needleImg.width * needleImg.height * 4;
+        bytes += 2 * 4 * 4 * t.hubRadius * t.hubRadius;
+        Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });
+        const mib = 2 * bytes / 1048576;
+        if (mib > 14) fail(`theme ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory, over 14 (of the 16 MB all clients share)`);
+        else console.log(`  ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory`);
         png('hub_speed.png', 2 * t.hubRadius, 2 * t.hubRadius);
         png('hub_rpm.png', 2 * t.hubRadius, 2 * t.hubRadius);
         if (t.plateIsRender) (allowRender ? warnings : errors).push(`assets/${th.id}/plate.png is the render itself, needles and readouts painted in: put the clean plate at ${'themes/' + th.id + '.json'} "plate" and run node tools/build_assets.js`);

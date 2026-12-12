@@ -3,7 +3,9 @@
  * Makes what the car loads, from each theme in themes/*.json, into
  * package/assets/ (committed: the car does not run this):
  *
- *   <theme>/plate.png       the artwork without needles or readouts, 1920x720,
+ *   <theme>/plate_1.png, plate_2.png   the artwork without needles or readouts
+ *                           (1920x720, cut at the middle into a left and a right
+ *                           half, each cropped to where it shows),
  *                           see-through where the cluster's own map and gauges
  *                           should show (theme "window", seeThrough below)
  *                           (theme "plate"; until that file exists, the render
@@ -271,6 +273,24 @@ function seeThrough(plate, t) {
     }
 }
 
+/* The plate cut into its left and right halves (at column 'mid'), each
+ * cropped to where it is not see-through: the clear middle and edges cost
+ * the renderer no picture memory. */
+function splitPlate(plate, mid) {
+    const W = plate.width, H = plate.height;
+    return [[0, mid], [mid, W]].map((cols, i) => {
+        let x0 = W, y0 = H, x1 = -1, y1 = -1;
+        for (let y = 0; y < H; y++) for (let x = cols[0]; x < cols[1]; x++) {
+            if (plate.data[(y * W + x) * 4 + 3] === 0) continue;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        if (x1 < 0) return null;
+        const w = x1 - x0 + 1, h = y1 - y0 + 1, data = Buffer.alloc(w * h * 4);
+        for (let y = 0; y < h; y++) plate.data.copy(data, y * w * 4, ((y0 + y) * W + x0) * 4, ((y0 + y) * W + x0 + w) * 4);
+        return { file: `plate_${i + 1}.png`, x: x0, y: y0, img: { width: w, height: h, data } };
+    }).filter(Boolean);
+}
+
 function writePng(file, img) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, encode(img.width, img.height, img.data));
@@ -282,20 +302,23 @@ function buildTheme(src, atlas) {
     fs.mkdirSync(dir, { recursive: true });
     const plateSrc = t.plate && fs.existsSync(path.join(APP, t.plate)) ? t.plate : t.render;
     const plateIsRender = plateSrc === t.render;
-    ffmpeg(['-i', path.join(APP, plateSrc), '-vf', 'scale=1920:720:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', path.join(dir, 'plate.png')]);
+    ffmpeg(['-i', path.join(APP, plateSrc), '-vf', 'scale=1920:720:flags=lanczos', '-pix_fmt', 'rgba', '-frames:v', '1', path.join(dir, 'plate.png')]);
     const plate = decode(fs.readFileSync(path.join(dir, 'plate.png')));
     const n = needle(t.needle);
     writePng(path.join(dir, 'needle.png'), n);
     writePng(path.join(dir, 'hub_speed.png'), hub(plate, t.speed.pivot[0], t.speed.pivot[1], t.hubRadius));
     writePng(path.join(dir, 'hub_rpm.png'), hub(plate, t.rpm.pivot[0], t.rpm.pivot[1], t.hubRadius));
     seeThrough(plate, t);
-    writePng(path.join(dir, 'plate.png'), plate);
+    fs.unlinkSync(path.join(dir, 'plate.png'));
+    const plates = splitPlate(plate, Math.round((t.speed.pivot[0] + t.rpm.pivot[0]) / 2));
+    plates.forEach((p) => writePng(path.join(dir, p.file), p.img));
     const fonts = {};
     Object.keys(t.readouts).forEach((k) => { fonts[k] = font(atlas, t.readouts[k], CHARS[k]); });
     fs.writeFileSync(path.join(dir, 'glyphs.json'), JSON.stringify(fonts));
     const runtime = {
-        id: t.id, name: t.name, plateIsRender,
+        id: t.id, name: t.name, plateIsRender, plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
         speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level,
+        fuel: t.fuel, temp: t.temp,
         needle: Object.assign({}, t.needle, { pivotX: n.pivotX, pivotY: n.pivotY })
     };
     fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(runtime, null, 2) + '\n');
@@ -310,7 +333,8 @@ function main() {
     fs.mkdirSync(path.join(OUT, 'fonts'), { recursive: true });
     fs.copyFileSync(path.join(FONTS, 'OFL-Barlow.txt'), path.join(OUT, 'fonts', 'OFL-Barlow.txt'));
     fs.mkdirSync(path.dirname(ICON), { recursive: true });
-    ffmpeg(['-i', path.join(APP, built[0].t.render), '-vf', 'scale=1920:720:flags=lanczos,crop=420:420:40:110,scale=140:140:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', ICON]);
+    const first = built[0].t;      // its "icon" (a square picture), else a corner of its render
+    ffmpeg(['-i', path.join(APP, first.icon || first.render), '-vf', first.icon ? 'scale=140:140:flags=lanczos' : 'scale=1920:720:flags=lanczos,crop=420:420:40:110,scale=140:140:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', ICON]);
     built.forEach((b) => console.log(`${b.t.id}: plate from ${b.plateSrc}${b.plateIsRender ? '  (NOT a clean plate: the render, with its painted needles and numbers)' : ''}`));
     console.log(`wrote ${path.relative(APP, OUT)} and the tile icon`);
 }

@@ -3,9 +3,13 @@
  * cluster.js - one theme on the whole instrument cluster (iDrive 7,
  * cluster-render's `panel` target, 1920x720, drawn over BMW's gauges):
  *
- *   plate      the theme's artwork without needles or readouts (image, sent once)
+ *   plates     the theme's artwork without needles or readouts, one image per
+ *              side (theme.json "plates": only where it is not see-through, so
+ *              the renderer's 16 MB of picture memory holds the rest), sent once
  *   levels     a band along each scale, lit from zero up to the value
- *              (theme.json "level"), redrawn where it changes
+ *              (theme.json "level"), redrawn where it changes; also the small
+ *              fuel and engine-temperature scales when the theme has them
+ *              ("fuel", "temp": the same shape as a gauge, each its own "level")
  *   needles    one image each, turned and stretched about its gauge's pivot
  *              so its tip stops just short of the number for the value
  *              (theme.json "points": where each number sits on the scale)
@@ -17,7 +21,7 @@
  *
  *   const ct = new ClusterTheme(ClusterRender, { app, assets, theme, logger });
  *   ct.load(); ct.start();
- *   ct.update({ speedKmh, rpm, gear, stage }); ct.show(true);
+ *   ct.update({ speedKmh, rpm, gear, stage, fuelL, oilC }); ct.show(true);
  */
 const fs = require('fs');
 const path = require('path');
@@ -181,8 +185,11 @@ class ClusterTheme extends EventEmitter {
         return [
             () => { this.theme = JSON.parse(read('theme.json').toString('utf8')); },
             () => {
-                this.plate = decode(read('plate.png'));
-                if (this.plate.width !== 1920 || this.plate.height !== 720) throw new Error(`plate is ${this.plate.width}x${this.plate.height}, not 1920x720`);
+                this.plates = (this.theme.plates || [{ file: 'plate.png', x: 0, y: 0 }]).map((p) => {
+                    const img = decode(read(p.file));
+                    if (p.x + img.width > 1920 || p.y + img.height > 720) throw new Error(`${p.file} (${img.width}x${img.height} at ${p.x},${p.y}) is off the cluster`);
+                    return { x: p.x, y: p.y, img };
+                });
             },
             () => {
                 this.needle = decode(read('needle.png'));
@@ -191,6 +198,7 @@ class ClusterTheme extends EventEmitter {
             () => { fonts = JSON.parse(read('glyphs.json').toString('utf8')); },
             () => this._makeLevel('speed'),
             () => this._makeLevel('rpm'),
+            () => { this._makeLevel('fuel'); this._makeLevel('temp'); },
             () => Object.keys(this.theme.readouts).forEach((k) => {
                 const r = this.theme.readouts[k];
                 this.readouts[k] = { def: r, font: glyphs.unpack(fonts[k]), w: r.box[2], h: r.box[3],
@@ -201,8 +209,9 @@ class ClusterTheme extends EventEmitter {
     }
 
     _makeLevel(g) {
-        if (!this.theme.level) return;
-        const b = levelBand(this.theme[g], this.theme.level);
+        const sc = this.theme[g], lv = (sc && sc.level) || this.theme.level;
+        if (!sc || !lv) return;
+        const b = levelBand(sc, lv);
         this.levels[g] = { band: b, img: Buffer.alloc(b.w * b.h * 4), lit: 0 };
     }
 
@@ -237,8 +246,10 @@ class ClusterTheme extends EventEmitter {
     start() {
         const cr = this.cr = new this.CR(this.o.app, this.o.socket);
         const t = this.theme, base = { target: TARGET, klass: 'content', visible: false };
-        this.refs.plate = cr.image(Object.assign({}, base, { z: 0, x: 0, y: 0, w: 1920, h: 720 }));
-        cr.pixels(this.refs.plate, null, this.plate.data);
+        this.plates.forEach((p, i) => {
+            const ref = this.refs[`plate${i ? i + 1 : ''}`] = cr.image(Object.assign({}, base, { z: 0, x: p.x, y: p.y, w: p.img.width, h: p.img.height }));
+            cr.pixels(ref, null, p.img.data);
+        });
         Object.keys(this.levels).forEach((g) => {
             const l = this.levels[g], b = l.band;
             this.refs[`level_${g}`] = cr.image(Object.assign({}, base, { z: 1, x: b.x, y: b.y, w: b.w, h: b.h }));
@@ -263,7 +274,7 @@ class ClusterTheme extends EventEmitter {
         /* The client keeps each picture whole (it sends them again after a
          * reconnect): the decoded copies here are not needed any more, and
          * the app stays inside its memory limit (package.json). */
-        this.plate = this.needle = this.hubs = null;
+        this.plates = this.needle = this.hubs = null;
         const names = {};
         Object.keys(this.refs).forEach((k) => { names[this.refs[k]] = k; });
         cr.on('ready', () => { this.log.info(`cluster-render ready (${cr.backend}: ${cr.targets})`); this.emit('renderer', 'ready'); });
@@ -331,6 +342,8 @@ class ClusterTheme extends EventEmitter {
             this.lastLevel = now;
             if (this.levels.speed) this._level('speed', spd);
             if (this.levels.rpm) this._level('rpm', rpm);
+            if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);
+            if (this.levels.temp) this._level('temp', typeof d.oilC === 'number' ? d.oilC : t.temp.points[0][0]);
         }
         if (now - this.lastText >= TEXT_MS) {
             this.lastText = now;

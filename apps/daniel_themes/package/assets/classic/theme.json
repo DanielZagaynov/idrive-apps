@@ -2,6 +2,18 @@
   "id": "classic",
   "name": "Classic Blue",
   "plateIsRender": false,
+  "plates": [
+    {
+      "file": "plate_1.png",
+      "x": 58,
+      "y": 108
+    },
+    {
+      "file": "plate_2.png",
+      "x": 1318,
+      "y": 108
+    }
+  ],
   "speed": {
     "pivot": [
       330,

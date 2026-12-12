@@ -185,11 +185,14 @@ const attrs = {
     statusCarSpeed2: new Attr(() => (car.v.speedKmh === undefined ? undefined : { speedVehicleCentreOfGravity: Math.round(car.v.speedKmh / 0.015625) })),
     statusEngineSpeed2: new Attr(() => (car.v.rpm === undefined ? undefined : { actualValueRPMEngineCrankshaft: Math.round(car.v.rpm / 0.25) })),
     statusGearboxDrive: new Attr(() => (car.v.stage === undefined ? undefined : { statusActualStageDrive: car.v.stage, statusActualGearDrive: car.v.gearWire }), true),
-    DataPowerTrain2: new Attr(() => undefined, true)
+    DataPowerTrain2: new Attr(() => undefined, true),
+    statusEngineTemperature: new Attr(() => (car.v.oilC === undefined ? undefined : { temperatureEngineOilDrive: car.v.oilC + 48, temperatureEngineDrive: car.v.oilC + 40 })),
+    statusRangeTankStatus: new Attr(() => (car.v.fuelL === undefined ? undefined : { fluidLevelFuelTank: car.v.fuelL, range: 400 }))
 };
 const IFACES = {
     'de.bmw.infotainment.vehicle.Vehicle2': ['statusCarSpeed2'],
-    'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2'],
+    'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2', 'statusEngineTemperature'],
+    'de.bmw.infotainment.KombiIF': ['statusRangeTankStatus'],
     'de.bmw.infrastructure.VehicleInformation': ['statusGearboxDrive', 'DataPowerTrain2']
 };
 const someipBuilders = {
@@ -323,6 +326,10 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
     for (let i = 3; i < l.img.length; i += 4) if (l.img[i] > 128) n++;
     return n;
 }
+/* What a theme puts on the renderer: its plates, a level per scale (speed,
+ * rpm, and fuel and temp when it has them), 2 needles, 2 hubs, its readouts. */
+const levelCount = (t) => 2 + (t.fuel ? 1 : 0) + (t.temp ? 1 : 0);
+const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + 4 + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }
 
 server.listen(PIPE, () => {
@@ -335,7 +342,7 @@ async function run() {
     await wait(1500);
     step('started, no car data');
     if (!stats.hellos) fail('the app never said hello to cluster-render');
-    if (layers.size !== 10) fail(`${layers.size} layers, expected 10 (plate, 2 levels, 2 needles, 2 hubs, 3 readouts)`);
+    if (layers.size !== layersFor(theme)) fail(`${layers.size} layers, expected ${layersFor(theme)} (plates, levels, 2 needles, 2 hubs, readouts)`);
     if (visible()) fail('layers visible before the car sent a speed');
     if (availability !== 'ENABLED') fail(`tile ${availability}`);
     if (reports[0] !== 'active') fail(`MainApp was not told the app is active at start (reports: ${reports.join(', ')})`);
@@ -356,7 +363,7 @@ async function run() {
     await wait(50);
     if (reports.join() !== 'hidden,active,visible') fail(`the app back on top reported: ${reports.join(', ')}`);
 
-    drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2 });
+    drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2, fuelL: 40, oilC: 104 });
     await wait(800);
     step('parked, engine idling');
     if (visible() !== layers.size) fail('not all layers visible with a fresh speed');
@@ -414,7 +421,7 @@ async function run() {
     byName.themesGlow.emit('action', { row: 0 });
     await wait(500);
     step('glow turned off on the page');
-    if (visible() !== layers.size - 2) fail(`${visible()} of ${layers.size} layers visible with the glow off, expected all but the 2 levels`);
+    if (visible() !== layers.size - levelCount(theme)) fail(`${visible()} of ${layers.size} layers visible with the glow off, expected all but the ${levelCount(theme)} levels`);
     saved = null;
     try { saved = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')); } catch (e) { /* checked below */ }
     if (!saved || saved.glow !== false || saved.enabled !== true) fail(`settings.json after glow off: ${JSON.stringify(saved)}`);
@@ -436,7 +443,7 @@ async function run() {
         drive({ speedKmh: 90 * MPH, rpm: 5500, stage: 'D', gearWire: 6 });
         await wait(1500);
         step(`picked ${theme.name} at 90 mph, 5,500 rpm`);
-        const want = 1 + 2 + 2 + 2 + Object.keys(theme.readouts).length;
+        const want = layersFor(theme);
         if (layers.size !== want) fail(`${theme.id}: ${layers.size} layers, expected ${want}`);
         if (visible() !== layers.size || targetState !== 'shown') fail(`${theme.id}: not shown after picking it`);
         needleAt('speed', 90); needleAt('rpm', 5500); levelAt('speed', 90); levelAt('rpm', 5500);
@@ -456,7 +463,7 @@ async function run() {
     await wait(2500);
     step('cluster-render restarted');
     if (stats.hellos <= hellos) fail('the client did not reconnect');
-    if (layers.size !== 10 || !Array.from(layers.values()).every((l) => l.have)) fail('layers or their pixels not made again after the restart');
+    if (layers.size !== layersFor(theme) || !Array.from(layers.values()).every((l) => l.have)) fail('layers or their pixels not made again after the restart');
     if (visible() !== layers.size || targetState !== 'shown') fail('not shown again after the restart');
     needleAt('speed', 50);
     console.log(`    ${snapshot('5-after-restart-50mph.png')}`);

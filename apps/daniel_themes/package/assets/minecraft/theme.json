@@ -2,6 +2,18 @@
   "id": "minecraft",
   "name": "Minecraft",
   "plateIsRender": false,
+  "plates": [
+    {
+      "file": "plate_1.png",
+      "x": 0,
+      "y": 28
+    },
+    {
+      "file": "plate_2.png",
+      "x": 960,
+      "y": 28
+    }
+  ],
   "speed": {
     "pivot": [
       444,
