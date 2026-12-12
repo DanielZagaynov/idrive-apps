@@ -244,10 +244,10 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         ['speed', 'rpm'].forEach((g) => {
             if (t[g] && t.level) { const b = levelBand(t[g], t.level); bytes += b.w * b.h * 4; }
         });
-        if (t.fuel) ['fill', 'vals'].forEach((k) => {
-            const img = png(t.fuel[k]);
+        ['fuel', 'temp'].filter((g) => t[g]).forEach((g) => ['fill', 'vals'].concat(t[g].frames ? ['frames'] : []).forEach((k) => {
+            const img = png(t[g][k]);
             if (img && k === 'fill') bytes += img.width * img.height * 4;
-        });
+        }));
         if (needleImg) bytes += 2 * needleImg.width * needleImg.height * 4;
         bytes += 2 * 4 * 4 * t.hubRadius * t.hubRadius;
         Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });

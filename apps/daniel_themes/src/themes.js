@@ -234,7 +234,8 @@ class Themes extends OnlineApp {
             gear: car.fresh('gear') ? d.gear : undefined,
             stage: car.fresh('stage') ? d.stage : undefined,
             fuelL: d.fuelL,             // slow, and not a safety matter: the last value stands
-            rangeKm: d.rangeKm
+            rangeKm: d.rangeKm,
+            oilC: typeof d.oilC === 'number' ? d.oilC : d.coolantC   // the oil's, else the coolant's
         });
     }
 

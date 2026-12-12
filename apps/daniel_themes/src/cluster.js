@@ -201,6 +201,7 @@ class ClusterTheme extends EventEmitter {
             () => this._makeLevel('speed'),
             () => this._makeLevel('rpm'),
             () => { if (this.theme.fuel) this._makeFuel(read); },
+            () => { if (this.theme.temp) this._makeTemp(read); },
             () => Object.keys(this.theme.readouts).forEach((k) => {
                 const r = this.theme.readouts[k];
                 this.readouts[k] = { def: r, font: glyphs.unpack(fonts[k]), w: r.box[2], h: r.box[3],
@@ -219,6 +220,57 @@ class ClusterTheme extends EventEmitter {
         const order = offs.map((_, k) => k).sort((m, n) => vs[m] - vs[n]);
         const band = { x: f.x, y: f.y, w, h, rgba: fill.data, idx: Int32Array.from(order.map((k) => offs[k])), val: Float32Array.from(order.map((k) => vs[k])), top: 1 };
         this.levels.fuel = { band, img: Buffer.alloc(w * h * 4), lit: 0 };
+    }
+
+    /* The temperature gauge: its fill as for fuel, and over it one of the
+     * pointer pictures (one per whole %) and one of the words (temp_frames.png). */
+    _makeTemp(read) {
+        const f = this.theme.temp, fill = decode(read(f.fill)), vals = decode(read(f.vals)), frames = decode(read(f.frames));
+        const w = fill.width, h = fill.height, offs = [], vs = [];
+        for (let i = 0; i < w * h; i++) if (vals.data[i * 4 + 3]) { offs.push(i); vs.push(vals.data[i * 4] / 100); }
+        this.levels.temp = { band: { x: f.x, y: f.y, w, h }, img: Buffer.alloc(w * h * 4), fill: fill.data,
+            idx: Int32Array.from(offs), val: Float32Array.from(vs), frames, shown: null };
+    }
+
+    /* Draws the temperature gauge for oil at c deg C (null: unknown, only the
+     * empty gauge); sends only the box around the pixels that changed. */
+    _temp(c) {
+        const l = this.levels.temp, f = this.theme.temp, b = l.band;
+        const known = typeof c === 'number';
+        const v = known ? Math.max(0, Math.min(1, (c - f.minC) / (f.maxC - f.minC))) : 0;
+        const p = known ? Math.round(v * 100) : -1, word = !known ? '' : c < f.coldC ? 'COLD' : c > f.hotC ? 'HOT' : 'TEMP';
+        const key = `${p}|${word}`;
+        if (key === l.shown) return;
+        l.shown = key;
+        const img = Buffer.alloc(b.w * b.h * 4);
+        for (let k = 0; k < l.idx.length; k++) if (p >= 0 && l.val[k] <= v) { const o = l.idx[k] * 4; l.fill.copy(img, o, o, o + 4); }
+        const paste = (r) => {
+            if (!r) return;
+            const fw = l.frames.width;
+            for (let y = 0; y < r.h; y++) {
+                for (let x = 0; x < r.w; x++) {
+                    const s = ((r.ay + y) * fw + x) * 4;
+                    if (l.frames.data[s + 3] > 1) l.frames.data.copy(img, ((r.y + y) * b.w + r.x + x) * 4, s, s + 4);
+                }
+            }
+        };
+        if (p >= 0) paste(f.pointer[p]);
+        if (word) paste(f.words[word]);
+        let x0 = b.w, y0 = b.h, x1 = -1, y1 = -1;
+        for (let i = 0; i < b.w * b.h; i++) {
+            const o = i * 4;
+            if (img[o] === l.img[o] && img[o + 1] === l.img[o + 1] && img[o + 2] === l.img[o + 2] && img[o + 3] === l.img[o + 3]) continue;
+            const x = i % b.w, y = (i / b.w) | 0;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+        l.img = img;
+        if (x1 < 0) return;
+        const rw = x1 - x0 + 1, rows = [];
+        for (let y = y0; y <= y1; y++) rows.push(img.slice((y * b.w + x0) * 4, (y * b.w + x0 + rw) * 4));
+        this.cr.pixels(this.refs.level_temp, [{ x: x0, y: y0, w: rw, h: y1 - y0 + 1 }], Buffer.concat(rows));
     }
 
     _makeLevel(g) {
@@ -321,7 +373,7 @@ class ClusterTheme extends EventEmitter {
     levelsOn(on) {
         this.levelsShown = !!on;
         if (!this.cr || !this.shown) return;
-        Object.keys(this.levels).filter((g) => g !== 'fuel').forEach((g) => this.cr.set(this.refs[`level_${g}`], { visible: this.levelsShown }));
+        Object.keys(this.levels).filter((g) => g !== 'fuel' && g !== 'temp').forEach((g) => this.cr.set(this.refs[`level_${g}`], { visible: this.levelsShown }));
     }
 
     show(on) {
@@ -329,7 +381,7 @@ class ClusterTheme extends EventEmitter {
         this.shown = on;
         this.log.info(on ? 'theme on the cluster' : 'theme off the cluster');
         if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this.glide = null; this._tick(); }
-        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (this.levelsShown || k.indexOf('level_') !== 0 || k === 'level_fuel') }));
+        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (this.levelsShown || k.indexOf('level_') !== 0 || k === 'level_fuel' || k === 'level_temp') }));
     }
 
     _tick() {
@@ -355,6 +407,7 @@ class ClusterTheme extends EventEmitter {
             if (this.levels.speed) this._level('speed', spd);
             if (this.levels.rpm) this._level('rpm', rpm);
             if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);
+            if (this.levels.temp) this._temp(typeof d.oilC === 'number' ? d.oilC : null);
         }
         if (now - this.lastText >= TEXT_MS) {
             this.lastText = now;

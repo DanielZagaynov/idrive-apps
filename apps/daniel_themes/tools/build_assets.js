@@ -323,9 +323,14 @@ function shrinkBake(img, n) {
     return { width: W, height: H * 3, data: out };
 }
 
-function bakeFuel(plate, f, dir) {
+function bakeGauge(plate, f, dir, name) {
     const img = shrinkBake(decode(fs.readFileSync(path.join(APP, f.bake))), f.supersample || 1), W = img.width, H = img.height / 3, px = (k, x, y) => ((k * H + y) * W + x) * 4;
     let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    /* frames (the temperature gauge's pointer and words): pictures pasted over
+     * the fill; the gauge's layer covers them too */
+    const meta = f.framesMeta ? JSON.parse(fs.readFileSync(path.join(APP, f.framesMeta), 'utf8')) : null;
+    const rects = meta ? meta.pointer.concat(Object.keys(meta.words).map((k) => meta.words[k])) : [];
+    rects.forEach((r) => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w - 1); y1 = Math.max(y1, r.y + r.h - 1); });
     for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
             const s = px(0, x, y), a = img.data[s + 3] / 255, cx = f.x + x, cy = f.y + y;
@@ -344,15 +349,25 @@ function bakeFuel(plate, f, dir) {
             plate.data[d + 3] = Math.round(ao * 255);
         }
     }
-    if (f.x + x0 < 0 || f.y + y0 < 0) throw new Error('fuel: the gauge\'s fill is off the cluster');
+    if (f.x + x0 < 0 || f.y + y0 < 0 || f.x + x1 >= plate.width || f.y + y1 >= plate.height) throw new Error(`${name}: the gauge's fill is off the cluster`);
     const w = x1 - x0 + 1, h = y1 - y0 + 1, fill = Buffer.alloc(w * h * 4), vals = Buffer.alloc(w * h * 4);
     for (let y = 0; y < h; y++) {
         img.data.copy(fill, y * w * 4, px(1, x0, y0 + y), px(1, x0 + w, y0 + y));
         img.data.copy(vals, y * w * 4, px(2, x0, y0 + y), px(2, x0 + w, y0 + y));
     }
-    writePng(path.join(dir, 'fuel_fill.png'), { width: w, height: h, data: fill });
-    writePng(path.join(dir, 'fuel_vals.png'), { width: w, height: h, data: vals });
-    return { fill: 'fuel_fill.png', vals: 'fuel_vals.png', x: f.x + x0, y: f.y + y0, tankL: f.tankL };
+    writePng(path.join(dir, `${name}_fill.png`), { width: w, height: h, data: fill });
+    writePng(path.join(dir, `${name}_vals.png`), { width: w, height: h, data: vals });
+    const out = Object.assign({}, f, { fill: `${name}_fill.png`, vals: `${name}_vals.png`, x: f.x + x0, y: f.y + y0 });
+    ['note', 'bake', 'supersample', 'framesMeta'].forEach((k) => delete out[k]);
+    if (meta) {
+        fs.copyFileSync(path.join(APP, f.frames), path.join(dir, `${name}_frames.png`));
+        const at = (r) => ({ x: r.x - x0, y: r.y - y0, w: r.w, h: r.h, ay: r.ay });   // in the layer
+        out.frames = `${name}_frames.png`;
+        out.pointer = meta.pointer.map(at);
+        out.words = {};
+        Object.keys(meta.words).forEach((k) => { out.words[k] = at(meta.words[k]); });
+    }
+    return out;
 }
 
 function writePng(file, img) {
@@ -373,7 +388,8 @@ function buildTheme(src, atlas) {
     writePng(path.join(dir, 'hub_speed.png'), hub(plate, t.speed.pivot[0], t.speed.pivot[1], t.hubRadius));
     writePng(path.join(dir, 'hub_rpm.png'), hub(plate, t.rpm.pivot[0], t.rpm.pivot[1], t.hubRadius));
     seeThrough(plate, t);
-    const fuel = t.fuel ? bakeFuel(plate, t.fuel, dir) : undefined;
+    const fuel = t.fuel ? bakeGauge(plate, t.fuel, dir, 'fuel') : undefined;
+    const temp = t.temp ? bakeGauge(plate, t.temp, dir, 'temp') : undefined;
     fs.unlinkSync(path.join(dir, 'plate.png'));
     const plates = splitPlate(plate, Math.round((t.speed.pivot[0] + t.rpm.pivot[0]) / 2));
     plates.forEach((p) => writePng(path.join(dir, p.file), p.img));
@@ -382,7 +398,7 @@ function buildTheme(src, atlas) {
     fs.writeFileSync(path.join(dir, 'glyphs.json'), JSON.stringify(fonts));
     const runtime = {
         id: t.id, name: t.name, plateIsRender, plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
-        speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level, fuel,
+        speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level, fuel, temp,
         needle: Object.assign({}, t.needle, { pivotX: n.pivotX, pivotY: n.pivotY })
     };
     fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(runtime, null, 2) + '\n');

@@ -30,12 +30,24 @@
     "y": 434,
     "tankL": 59
   },
+  "temp": {
+    "note": "The owner's temperature gauge (BMW-temperature.html, made with Codex; its left side fades out), in BMW's oil temperature spot (bottom right), the fuel gauge's mirror at the same size (0.207). Baked by the page's own drawing code at 4 times that: bake is three panels as for fuel (empty, the wood full, the % from which each pixel shows); frames is the pointer at each whole % (0-100) and the words COLD, TEMP and HOT, already at cluster size, each where it goes in the panel. The pointer shows the oil temperature (the coolant's when the car gives no oil one) from minC to maxC; the word is COLD under coldC, HOT over hotC, else TEMP.",
+    "bake": "assets/christmas_temp_bake.png",
+    "supersample": 4,
+    "frames": "assets/christmas_temp_frames.png",
+    "framesMeta": "assets/christmas_temp_frames.json",
+    "x": 1702,
+    "y": 434,
+    "minC": 50,
+    "maxC": 150,
+    "coldC": 70,
+    "hotC": 130
+  },
   "window": {
-    "note": "See-through: the middle, where Maps on cluster or BMW's map shows, fading into the theme over 80 px; the top middle (the model badge); BMW's oil temperature gauge (bottom right); and BMW's bottom row (range, clock, street, drive mode, outside temperature). The plate's own black bands hide BMW's gauges above and below the artwork.",
+    "note": "See-through: the middle, where Maps on cluster or BMW's map shows, fading into the theme over 80 px; the top middle (the model badge); and BMW's bottom row (range, clock, street, drive mode, outside temperature). The plate's own black bands hide BMW's gauges above and below the artwork.",
     "cut": [
       {"rect": [660, 170, 600, 800], "radius": 100, "feather": 80},
       {"rect": [760, -200, 400, 540], "radius": 60, "feather": 60},
-      {"rect": [1690, 585, 260, 130], "radius": 20, "feather": 14},
       {"rect": [-40, 652, 2000, 200], "feather": 8}
     ],
     "feather": 28

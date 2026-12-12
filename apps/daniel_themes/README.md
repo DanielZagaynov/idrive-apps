@@ -33,8 +33,15 @@ open.
 - The needles glide to each new reading of speed and rpm rather than jump
   to it; the gear shows as D1-D9 while the gearbox reports it.
 - Christmas Wood stops just above BMW's bottom row (range, clock, street,
-  drive mode, outside temperature) and leaves BMW's oil temperature gauge
-  (bottom right) showing; the map in the middle fades into it over 80 px.
+  drive mode, outside temperature); the map in the middle fades into it
+  over 80 px.
+- Christmas Wood has its own temperature gauge in BMW's oil temperature
+  spot (bottom right), the owner's design (BMW-temperature.html), the fuel
+  gauge's mirror: the wood fills and a glowing pointer moves with the oil
+  temperature (CDS `statusEngineTemperature`, the coolant's when there is no
+  oil one) from 50 to 150 deg C, labelled COLD under 70, HOT over 130, else
+  TEMP. The pointer and the words are baked per % (assets/christmas_temp_frames.png)
+  and pasted over the fill.
 - Christmas Wood has its own fuel gauge in BMW's spot (bottom left), the
   owner's design (Gauge-wide-fade.html, its right side fading out), at the size of BMW's own gauge, baked at 4x the cluster size into
   assets/christmas_fuel_bake.png (averaged down by the build): the wood fills up like the tank and the

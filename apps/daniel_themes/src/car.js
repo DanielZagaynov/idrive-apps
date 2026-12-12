@@ -5,7 +5,7 @@
  * kit/runtime/car.js), with how fresh each one is.
  *
  *   const car = new Car(someipBuilders, logger);
- *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage, fuelL, rangeKm }
+ *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage, fuelL, rangeKm, oilC, coolantC }
  *   car.fresh('speedKmh')                 // read within STALE_MS
  *   car.start(); ... car.stop();
  *
@@ -60,6 +60,9 @@ const CDS = 'de.bmw.infotainment.vehicle.CDS';
 const VEHICLE_INFO = 'de.bmw.infrastructure.VehicleInformation';
 const KOMBI = 'de.bmw.infotainment.KombiIF';
 
+/* Engine temperatures: raw - 48 deg C, 255 none (as idrive7-apps' live_data). */
+const temp = (raw) => (typeof raw === 'number' && raw !== 255 && raw >= 0 ? raw - 48 : null);
+
 /* interface -> field -> (car, value) */
 const FIELDS = {
     [VEHICLE2]: {
@@ -69,6 +72,10 @@ const FIELDS = {
         statusEngineSpeed2: (car, v) => {
             const r = scaled('rpm', v && v.actualValueRPMEngineCrankshaft);
             car._put('rpm', r !== null && r < ENGINE_STOPPED_RPM ? 0 : r);
+        },
+        statusEngineTemperature: (car, v) => {
+            car._put('oilC', temp(v && v.temperatureEngineOilDrive));
+            car._put('coolantC', temp(v && v.temperatureEngineDrive));
         }
     },
     /* the cluster's own fuel figures (as idrive7-apps' live_data): litres
@@ -125,7 +132,7 @@ class Car extends EventEmitter {
 
     data() {
         const v = this.values;
-        return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, fuelL: v.fuelL, rangeKm: v.rangeKm };
+        return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, fuelL: v.fuelL, rangeKm: v.rangeKm, oilC: v.oilC, coolantC: v.coolantC };
     }
 
     /* Came within STALE_MS; or, for a field no read ever answered, came at all. */
