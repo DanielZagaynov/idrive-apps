@@ -296,8 +296,35 @@ function splitPlate(plate, mid) {
  * fuel % from which it shows (red; alpha 0: never). The empty gauge goes on the
  * plate (after the window, so it shows whole) over dark where it fills; the full one and the levels,
  * cropped to where they change, go to fuel_fill.png and fuel_vals.png. */
+/* A bake made at n times the cluster size, back to it: the pictures by
+ * averaging each n x n block (weighted by alpha, so edges stay clean), each
+ * pixel's % as the mean of those it covers that fill. */
+function shrinkBake(img, n) {
+    if (n === 1) return img;
+    const W = img.width / n, H = img.height / 3 / n, SW = img.width, SH = img.height / 3, out = Buffer.alloc(W * H * 3 * 4);
+    for (let k = 0; k < 3; k++) {
+        for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+                let r = 0, g = 0, b = 0, a = 0, vs = 0, vn = 0;
+                for (let j = 0; j < n; j++) {
+                    for (let i = 0; i < n; i++) {
+                        const o = ((k * SH + y * n + j) * SW + x * n + i) * 4, al = img.data[o + 3];
+                        if (k === 2) { if (al) { vs += img.data[o]; vn++; } continue; }
+                        r += img.data[o] * al; g += img.data[o + 1] * al; b += img.data[o + 2] * al; a += al;
+                    }
+                }
+                const d = ((k * H + y) * W + x) * 4;
+                if (k === 2) { if (vn) { out[d] = Math.round(vs / vn); out[d + 3] = 255; } continue; }
+                if (!a) continue;
+                out[d] = Math.round(r / a); out[d + 1] = Math.round(g / a); out[d + 2] = Math.round(b / a); out[d + 3] = Math.round(a / (n * n));
+            }
+        }
+    }
+    return { width: W, height: H * 3, data: out };
+}
+
 function bakeFuel(plate, f, dir) {
-    const img = decode(fs.readFileSync(path.join(APP, f.bake))), W = img.width, H = img.height / 3, px = (k, x, y) => ((k * H + y) * W + x) * 4;
+    const img = shrinkBake(decode(fs.readFileSync(path.join(APP, f.bake))), f.supersample || 1), W = img.width, H = img.height / 3, px = (k, x, y) => ((k * H + y) * W + x) * 4;
     let x0 = W, y0 = H, x1 = -1, y1 = -1;
     for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {

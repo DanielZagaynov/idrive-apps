@@ -23,8 +23,9 @@
   "hubRadius": 31,
   "level": {"inner": -48, "width": 20, "glow": 14, "from": "#ffd04d", "to": "#ff2a1a", "alpha": 0.9},
   "fuel": {
-    "note": "The owner's fuel gauge (Gauge-variable-fill.html, made with Codex), baked by its own drawing code at the cluster size (scale 0.165): three 192x225 panels stacked, the gauge as it is empty (with 'mi'; drawn on the plate at x, y), the gauge full (its wood and its channel), and for each pixel of that the fuel % (red channel) from which it shows. Filled by litres over tankL. The moving end cap of the original is left out: a revealed picture cannot move.",
+    "note": "The owner's fuel gauge (Gauge-variable-fill.html, made with Codex), baked by its own drawing code at 4 times the cluster size (scale 0.66; the build averages it down to 0.165): three 768x900 panels stacked, the gauge as it is empty (with 'mi'; drawn on the plate at x, y), the gauge full (its wood and its channel), and for each pixel of that the fuel % (red channel) from which it shows. Filled by litres over tankL. The moving end cap of the original is left out: a revealed picture cannot move.",
     "bake": "assets/christmas_fuel_bake.png",
+    "supersample": 4,
     "x": -27,
     "y": 470,
     "tankL": 59

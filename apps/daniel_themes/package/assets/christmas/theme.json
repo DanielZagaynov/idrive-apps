@@ -204,7 +204,7 @@
   "fuel": {
     "fill": "fuel_fill.png",
     "vals": "fuel_vals.png",
-    "x": 10,
+    "x": 9,
     "y": 508,
     "tankL": 59
   },
