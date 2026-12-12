@@ -21,6 +21,11 @@
   },
   "needle": {"color": "#ffd23f", "length": 300, "base": 10, "tip": 4},
   "hubRadius": 40,
+  "window": {
+    "note": "See-through: the bottom strip (BMW's fuel, temperatures, gear and messages). The middle stays: the speed and gear readouts sit there.",
+    "cut": [{"rect": [-40, 610, 2000, 200]}, {"rect": [-40, -40, 2000, 96]}],
+    "feather": 28
+  },
   "level": {"inner": 24, "width": 10, "glow": 8, "from": "#4fe3ff", "to": "#ffd23f", "red": "#ff3a1a", "alpha": 0.95},
   "readouts": {
     "speed": {"x": 960, "y": 320, "capHeight": 110, "align": "center", "color": "#f4f4f4", "box": [740, 245, 440, 150], "stretch": 1.2, "bold": 3},

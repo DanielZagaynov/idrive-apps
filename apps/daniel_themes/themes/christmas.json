@@ -19,9 +19,19 @@
     "points": [[0, 1675, 530], [1000, 1725, 470], [2000, 1768, 408], [3000, 1780, 330], [4000, 1728, 260],
                [5000, 1650, 208], [6000, 1538, 178], [7000, 1420, 172], [8000, 1292, 172]]
   },
-  "needle": {"color": "#d01f26", "length": 330, "base": 9, "tip": 2.5},
+  "needle": {"color": "#fff0d2", "length": 330, "base": 16, "tip": 5},
   "hubRadius": 31,
-  "level": {"inner": -40, "width": 8, "glow": 10, "from": "#ffc04d", "to": "#ff2a1a", "alpha": 0.95},
+  "level": {"inner": -48, "width": 20, "glow": 14, "from": "#ffd04d", "to": "#ff2a1a", "alpha": 0.9},
+  "window": {
+    "note": "See-through: the painted map in the middle (Maps on cluster or BMW's map shows there instead, between the top rails) and the bottom strip (BMW's fuel, temperatures, gear and messages).",
+    "cut": [
+      {"rect": [700, 196, 520, 600], "radius": 80},
+      {"rect": [790, -40, 340, 300], "radius": 40},
+      {"rect": [-40, 610, 2000, 200]},
+      {"rect": [-40, -40, 2000, 120]}
+    ],
+    "feather": 28
+  },
   "readouts": {
     "speed":  {"x": 618, "y": 328, "capHeight": 73, "align": "center", "color": "#f6ead3", "box": [438, 278, 360, 100], "stretch": 1.25, "bold": 3},
     "gear":   {"x": 1305, "y": 332, "capHeight": 70, "align": "center", "color": "#f6ead3", "box": [1225, 282, 160, 100], "stretch": 1.3, "bold": 3},

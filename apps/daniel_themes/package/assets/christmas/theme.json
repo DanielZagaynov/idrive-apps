@@ -167,18 +167,18 @@
     }
   },
   "level": {
-    "inner": -40,
-    "width": 8,
-    "glow": 10,
-    "from": "#ffc04d",
+    "inner": -48,
+    "width": 20,
+    "glow": 14,
+    "from": "#ffd04d",
     "to": "#ff2a1a",
-    "alpha": 0.95
+    "alpha": 0.9
   },
   "needle": {
-    "color": "#d01f26",
+    "color": "#fff0d2",
     "length": 330,
-    "base": 9,
-    "tip": 2.5,
+    "base": 16,
+    "tip": 5,
     "pivotX": 12,
     "pivotY": 12
   }

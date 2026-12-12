@@ -3,7 +3,9 @@
  * Makes what the car loads, from each theme in themes/*.json, into
  * package/assets/ (committed: the car does not run this):
  *
- *   <theme>/plate.png       the artwork without needles or readouts, 1920x720
+ *   <theme>/plate.png       the artwork without needles or readouts, 1920x720,
+ *                           see-through where the cluster's own map and gauges
+ *                           should show (theme "window", seeThrough below)
  *                           (theme "plate"; until that file exists, the render
  *                           itself, marked plateIsRender: tools/check.js fails then)
  *   <theme>/needle.png      the needle, pointing right from its pivot
@@ -217,6 +219,58 @@ function font(atlas, def, chars) {
     return { capHeight: cap, pad: R, shadow: { dx: Math.round(cap * 0.03), dy: Math.max(1, Math.round(cap * 0.05)), alpha: 0.6 }, glyphs };
 }
 
+/* Where the plate lets the cluster show through (alpha 0): the panel is
+ * drawn over the whole cluster, so whatever of the plate stays opaque hides
+ * the map (Maps on cluster or BMW's own), the fuel and temperature gauges,
+ * the gear and the bottom bar. A theme's "window":
+ *
+ *   keep    shapes the plate shows in; anything outside them is see-through.
+ *           Without it the whole plate is kept, unless "cut" is missing too:
+ *           then each gauge's disc is kept (its pivot to its farthest
+ *           number, plus "ring" px, 70 by default).
+ *   cut     shapes made see-through inside what is kept.
+ *   feather px over which an edge fades (24).
+ *
+ * Shapes: {"circle": [cx, cy, r]}, {"ellipse": [cx, cy, rx, ry]},
+ * {"rect": [x, y, w, h], "radius": r}, in cluster pixels. */
+function shapeDistance(s, x, y) {      // < 0 inside, px
+    if (s.circle) return Math.hypot(x - s.circle[0], y - s.circle[1]) - s.circle[2];
+    if (s.ellipse) {
+        const [cx, cy, rx, ry] = s.ellipse;
+        return (Math.hypot((x - cx) / rx, (y - cy) / ry) - 1) * Math.min(rx, ry);
+    }
+    if (s.rect) {
+        const [rx, ry, w, h] = s.rect, r = Math.min(s.radius || 0, w / 2, h / 2);
+        const qx = Math.abs(x - (rx + w / 2)) - (w / 2 - r), qy = Math.abs(y - (ry + h / 2)) - (h / 2 - r);
+        return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+    }
+    throw new Error(`window shape ${JSON.stringify(s)}: not a circle, ellipse or rect`);
+}
+
+function windowOf(t) {
+    const w = t.window || {};
+    if (w.keep || w.cut) return { keep: w.keep || null, cut: w.cut || [], feather: w.feather || 24 };
+    const disc = (g) => {
+        const sc = t[g], far = Math.max.apply(null, sc.points.map((p) => Math.hypot(p[1] - sc.pivot[0], p[2] - sc.pivot[1])));
+        return { circle: [sc.pivot[0], sc.pivot[1], Math.round(far + (w.ring == null ? 70 : w.ring))] };
+    };
+    return { keep: [disc('speed'), disc('rpm')], cut: [], feather: w.feather || 24 };
+}
+
+function seeThrough(plate, t) {
+    const win = windowOf(t), f = win.feather;
+    /* 1 well inside a shape, 0 at its edge and outside: an edge fades inwards */
+    const inside = (shapes, x, y) => shapes.reduce((m, s) => Math.max(m, Math.max(0, Math.min(1, -shapeDistance(s, x, y) / f))), 0);
+    for (let y = 0; y < plate.height; y++) {
+        for (let x = 0; x < plate.width; x++) {
+            const keep = win.keep ? inside(win.keep, x + 0.5, y + 0.5) : 1;
+            const a = keep * (1 - inside(win.cut, x + 0.5, y + 0.5));
+            const o = (y * plate.width + x) * 4 + 3;
+            plate.data[o] = Math.round(plate.data[o] * a);
+        }
+    }
+}
+
 function writePng(file, img) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, encode(img.width, img.height, img.data));
@@ -234,6 +288,8 @@ function buildTheme(src, atlas) {
     writePng(path.join(dir, 'needle.png'), n);
     writePng(path.join(dir, 'hub_speed.png'), hub(plate, t.speed.pivot[0], t.speed.pivot[1], t.hubRadius));
     writePng(path.join(dir, 'hub_rpm.png'), hub(plate, t.rpm.pivot[0], t.rpm.pivot[1], t.hubRadius));
+    seeThrough(plate, t);
+    writePng(path.join(dir, 'plate.png'), plate);
     const fonts = {};
     Object.keys(t.readouts).forEach((k) => { fonts[k] = font(atlas, t.readouts[k], CHARS[k]); });
     fs.writeFileSync(path.join(dir, 'glyphs.json'), JSON.stringify(fonts));

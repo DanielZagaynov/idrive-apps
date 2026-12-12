@@ -151,6 +151,8 @@ class Themes extends OnlineApp {
     _startCluster() {
         logger.info(`${APP_ID} starting, theme ${this._settings.theme} ${this._settings.enabled ? 'on' : 'off'}`);
         this._car = new Car(someipBuilders, logger);
+        /* each reading goes to the needles as it comes, not on the next gate */
+        this._car.on('change', () => this._feed());
         this._car.start();
         this._gate = setInterval(() => this._applyGate(), GATE_MS);
         this._startTheme();
@@ -216,6 +218,14 @@ class Themes extends OnlineApp {
 
     _applyGate() {
         if (!this._theme) return;
+        this._feed();
+        this._theme.show(this._shouldShow());
+        this._render();
+    }
+
+    /* The car's newest values to the theme (cheap: it draws on its own tick). */
+    _feed() {
+        if (!this._theme || !this._car) return;
         const car = this._car, d = car.data();
         // a value not fresh is not drawn as if it were: no rpm needle, no text
         this._theme.update({
@@ -224,8 +234,6 @@ class Themes extends OnlineApp {
             gear: car.fresh('gear') ? d.gear : undefined,
             stage: car.fresh('stage') ? d.stage : undefined
         });
-        this._theme.show(this._shouldShow());
-        this._render();
     }
 
     _status() {

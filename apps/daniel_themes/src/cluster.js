@@ -32,6 +32,10 @@ const MIN_DEG = 0.2;           // smaller needle moves are not sent
 const MIN_SCALE = 0.002;
 const KMH_TO_MPH = 0.621371;
 const LEVEL_MS = 50;           // levels at most 20 times a second
+/* The car sends speed and rpm a few times a second at most: drawn as they
+ * come, the needles would jump. Shown values glide towards the newest
+ * reading every tick, most of the way within about TAU_MS. */
+const TAU_MS = 90;
 
 /* Where the needle for value v points: angle (degrees clockwise from the
  * right, on screen) and length from the pivot. Between two numbers it aims
@@ -130,7 +134,9 @@ function texts(theme, d) {
         const v = theme.speed.unit === 'mph' ? d.speedKmh * KMH_TO_MPH : d.speedKmh;
         out.speed = String(Math.max(0, Math.round(v)));
     }
-    if (d.stage === 'P' || d.stage === 'R' || d.stage === 'N' || d.stage === 'D') out.gear = d.stage;
+    const inGear = typeof d.gear === 'number' && d.gear > 0 && d.gear < 10;
+    if (d.stage === 'D' && inGear) out.gear = `D${d.gear}`;     // the gear the box is in, as BMW shows it
+    else if (d.stage === 'P' || d.stage === 'R' || d.stage === 'N' || d.stage === 'D') out.gear = d.stage;
     else if (d.gear === -1) out.gear = 'R';
     else if (typeof d.gear === 'number' && d.gear > 0 && d.gear < 10) out.gear = String(d.gear);
     if (typeof d.rpm === 'number') out.rpm = withCommas(Math.round(d.rpm / 100) * 100);
@@ -163,6 +169,7 @@ class ClusterTheme extends EventEmitter {
         this.timer = null;
         this.layerState = {};
         this.targetState = '';
+        this.glide = null;            // { speed, rpm, at }: what the needles show, gliding to this.data
     }
 
     /* The steps that read the theme's files, each a few hundred ms of the
@@ -298,21 +305,32 @@ class ClusterTheme extends EventEmitter {
         if (!this.cr || on === this.shown) return;
         this.shown = on;
         this.log.info(on ? 'theme on the cluster' : 'theme off the cluster');
-        if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this._tick(); }
+        if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this.glide = null; this._tick(); }
         Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (this.levelsShown || k.indexOf('level_') !== 0) }));
     }
 
     _tick() {
         if (!this.cr || !this.shown) return;
-        const t = this.theme, d = this.data;
-        const spd = typeof d.speedKmh === 'number' ? (t.speed.unit === 'mph' ? d.speedKmh * KMH_TO_MPH : d.speedKmh) : 0;
+        const t = this.theme, d = this.data, now = Date.now();
+        const want = {
+            speed: typeof d.speedKmh === 'number' ? (t.speed.unit === 'mph' ? d.speedKmh * KMH_TO_MPH : d.speedKmh) : 0,
+            rpm: typeof d.rpm === 'number' ? d.rpm : 0
+        };
+        const g = this.glide;
+        if (!g) this.glide = { speed: want.speed, rpm: want.rpm, at: now };   // shown at once: no sweep up from 0
+        else {
+            const k = 1 - Math.exp(-Math.max(0, now - g.at) / TAU_MS);
+            g.speed += (want.speed - g.speed) * k;
+            g.rpm += (want.rpm - g.rpm) * k;
+            g.at = now;
+        }
+        const spd = this.glide.speed, rpm = this.glide.rpm;
         this._needle('speed', aim(t.speed, spd));
-        this._needle('rpm', aim(t.rpm, typeof d.rpm === 'number' ? d.rpm : 0));
-        const now = Date.now();
+        this._needle('rpm', aim(t.rpm, rpm));
         if (now - this.lastLevel >= LEVEL_MS) {
             this.lastLevel = now;
             if (this.levels.speed) this._level('speed', spd);
-            if (this.levels.rpm) this._level('rpm', typeof d.rpm === 'number' ? d.rpm : 0);
+            if (this.levels.rpm) this._level('rpm', rpm);
         }
         if (now - this.lastText >= TEXT_MS) {
             this.lastText = now;

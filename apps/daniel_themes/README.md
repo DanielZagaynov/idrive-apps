@@ -25,6 +25,13 @@ open.
 
 - The app starts with the head unit (`autostart`). The theme shows once the
   car sends a speed.
+- The theme covers only its gauges: the rest of each plate is see-through,
+  so the map (Maps on cluster or BMW's own), the fuel and temperature
+  gauges, BMW's gear and the bottom bar show around it. Each theme's
+  `window` in `themes/<id>.json` says where (by default, each gauge's disc
+  is kept and the rest cleared; tools/build_assets.js `seeThrough`).
+- The needles glide to each new reading of speed and rpm rather than jump
+  to it; the gear shows as D1-D9 while the gearbox reports it.
 - Its tile, **Cluster Themes**, opens one page: what the theme is doing
   ("On the cluster", "Hidden: no speed from the car yet", "Waiting for
   Cluster renderer…"), **Turn theme off / on**, **Turn glow off / on**

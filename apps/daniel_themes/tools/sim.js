@@ -127,8 +127,13 @@ const server = net.createServer((sock) => {
 
 /* What the panel shows: black, then every visible layer that has pixels, by z. */
 function compose() {
+    /* Under the panel: BMW's own cluster (its map, gauges, bottom bar), drawn
+     * here as a dim blue checkerboard, so the pictures show where it comes through. */
     const W = 1920, H = 720, out = Buffer.alloc(W * H * 4);
-    for (let i = 3; i < out.length; i += 4) out[i] = 255;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4, v = ((x >> 6) + (y >> 6)) & 1 ? 70 : 40;
+        out[o] = v; out[o + 1] = v + 10; out[o + 2] = v + 40; out[o + 3] = 255;
+    }
     Array.from(layers.values()).filter((l) => l.visible && l.have).sort((a, b) => a.z - b.z || a.ref - b.ref).forEach((l) => {
         const th = l.rotate * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), ox = l.x + l.px, oy = l.y + l.py;
         const kx = l.iw / l.w, ky = l.ih / l.h;
