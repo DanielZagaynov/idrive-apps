@@ -120,16 +120,7 @@
         "1"
       ],
       "attributes": {
-        "statusEngineSpeed2": "rs",
-        "statusEngineTemperature": "rs"
-      }
-    },
-    "de.bmw.infotainment.KombiIF": {
-      "instances": [
-        "1"
-      ],
-      "attributes": {
-        "statusRangeTankStatus": "rs"
+        "statusEngineSpeed2": "rs"
       }
     },
     "de.bmw.infrastructure.VehicleInformation": {

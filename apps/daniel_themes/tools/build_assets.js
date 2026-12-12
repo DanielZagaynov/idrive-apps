@@ -231,7 +231,7 @@ function font(atlas, def, chars) {
  *           then each gauge's disc is kept (its pivot to its farthest
  *           number, plus "ring" px, 70 by default).
  *   cut     shapes made see-through inside what is kept.
- *   feather px over which an edge fades (24).
+ *   feather px over which an edge fades (24); a shape's own "feather" overrides it.
  *
  * Shapes: {"circle": [cx, cy, r]}, {"ellipse": [cx, cy, rx, ry]},
  * {"rect": [x, y, w, h], "radius": r}, in cluster pixels. */
@@ -262,7 +262,7 @@ function windowOf(t) {
 function seeThrough(plate, t) {
     const win = windowOf(t), f = win.feather;
     /* 1 well inside a shape, 0 at its edge and outside: an edge fades inwards */
-    const inside = (shapes, x, y) => shapes.reduce((m, s) => Math.max(m, Math.max(0, Math.min(1, -shapeDistance(s, x, y) / f))), 0);
+    const inside = (shapes, x, y) => shapes.reduce((m, s) => Math.max(m, Math.max(0, Math.min(1, -shapeDistance(s, x, y) / (s.feather || f)))), 0);
     for (let y = 0; y < plate.height; y++) {
         for (let x = 0; x < plate.width; x++) {
             const keep = win.keep ? inside(win.keep, x + 0.5, y + 0.5) : 1;
@@ -318,7 +318,6 @@ function buildTheme(src, atlas) {
     const runtime = {
         id: t.id, name: t.name, plateIsRender, plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
         speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level,
-        fuel: t.fuel, temp: t.temp,
         needle: Object.assign({}, t.needle, { pivotX: n.pivotX, pivotY: n.pivotY })
     };
     fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(runtime, null, 2) + '\n');

@@ -7,9 +7,7 @@
  *              side (theme.json "plates": only where it is not see-through, so
  *              the renderer's 16 MB of picture memory holds the rest), sent once
  *   levels     a band along each scale, lit from zero up to the value
- *              (theme.json "level"), redrawn where it changes; also the small
- *              fuel and engine-temperature scales when the theme has them
- *              ("fuel", "temp": the same shape as a gauge, each its own "level")
+ *              (theme.json "level"), redrawn where it changes
  *   needles    one image each, turned and stretched about its gauge's pivot
  *              so its tip stops just short of the number for the value
  *              (theme.json "points": where each number sits on the scale)
@@ -21,7 +19,7 @@
  *
  *   const ct = new ClusterTheme(ClusterRender, { app, assets, theme, logger });
  *   ct.load(); ct.start();
- *   ct.update({ speedKmh, rpm, gear, stage, fuelL, oilC }); ct.show(true);
+ *   ct.update({ speedKmh, rpm, gear, stage }); ct.show(true);
  */
 const fs = require('fs');
 const path = require('path');
@@ -198,7 +196,6 @@ class ClusterTheme extends EventEmitter {
             () => { fonts = JSON.parse(read('glyphs.json').toString('utf8')); },
             () => this._makeLevel('speed'),
             () => this._makeLevel('rpm'),
-            () => { this._makeLevel('fuel'); this._makeLevel('temp'); },
             () => Object.keys(this.theme.readouts).forEach((k) => {
                 const r = this.theme.readouts[k];
                 this.readouts[k] = { def: r, font: glyphs.unpack(fonts[k]), w: r.box[2], h: r.box[3],
@@ -209,9 +206,8 @@ class ClusterTheme extends EventEmitter {
     }
 
     _makeLevel(g) {
-        const sc = this.theme[g], lv = (sc && sc.level) || this.theme.level;
-        if (!sc || !lv) return;
-        const b = levelBand(sc, lv);
+        if (!this.theme.level) return;
+        const b = levelBand(this.theme[g], this.theme.level);
         this.levels[g] = { band: b, img: Buffer.alloc(b.w * b.h * 4), lit: 0 };
     }
 
@@ -342,8 +338,6 @@ class ClusterTheme extends EventEmitter {
             this.lastLevel = now;
             if (this.levels.speed) this._level('speed', spd);
             if (this.levels.rpm) this._level('rpm', rpm);
-            if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);
-            if (this.levels.temp) this._level('temp', typeof d.oilC === 'number' ? d.oilC : t.temp.points[0][0]);
         }
         if (now - this.lastText >= TEXT_MS) {
             this.lastText = now;

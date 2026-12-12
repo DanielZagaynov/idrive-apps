@@ -3,10 +3,8 @@
 Puts a theme over the **whole instrument cluster** of an **iDrive 7** car, with
 **live needles, level glows and readouts**: speed, engine rpm and gear from
 the car; a glowing band runs along each scale from zero up to the needle. The
-first theme is **Christmas Wood**: two dials painted with ChatGPT
-(`art/christmas_speedo.png`, `art/christmas_tach.png`), put together on the
-cluster by `tools/compose_dials.js`, with its own fuel and oil-temperature
-gauges.
+first theme is **Christmas Wood**, from the render in
+`assets/christmas_cluster.webp`.
 
 It draws through **Cluster renderer** (`cluster-render`, from the Store
 source robertnisipeanu/idrive-apps), on its `panel` target: 1920×720, the
@@ -35,10 +33,10 @@ open.
 - The needles glide to each new reading of speed and rpm rather than jump
   to it; the gear shows as D1-D9 while the gearbox reports it.
 - Christmas Wood stops just above BMW's bottom row (range, clock, street,
-  drive mode, outside temperature), hides BMW's own gauges around its dials
-  with black, and leaves the middle clear for the map. Its small arcs show
-  the fuel in the tank (KombiIF `statusRangeTankStatus`, of a 59 l tank) and
-  the engine oil temperature (CDS `statusEngineTemperature`, 50-150 °C).
+  drive mode, outside temperature) and leaves BMW's own fuel gauge (bottom
+  left) and oil temperature gauge (bottom right) showing; the map in the
+  middle fades into it over 80 px. Its black bands hide BMW's gauges above
+  and below the artwork.
 - Each plate is sent as two images, one per side, cropped to where it is
   not see-through: cluster-render has 16 MB of picture memory for all its
   clients (an image counting twice), and a theme over it loses layers (in

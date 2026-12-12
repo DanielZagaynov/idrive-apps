@@ -241,9 +241,8 @@ const themesList = readJson(`${tree}/assets/themes.json`);
             if (img) bytes += img.width * img.height * 4;
         });
         if (!(t.plates || []).length) fail(`theme ${th.id}: no plates (node tools/build_assets.js)`);
-        ['speed', 'rpm', 'fuel', 'temp'].forEach((g) => {
-            const lv = t[g] && (t[g].level || t.level);
-            if (t[g] && lv) { const b = levelBand(t[g], lv); bytes += b.w * b.h * 4; }
+        ['speed', 'rpm'].forEach((g) => {
+            if (t[g] && t.level) { const b = levelBand(t[g], t.level); bytes += b.w * b.h * 4; }
         });
         if (needleImg) bytes += 2 * needleImg.width * needleImg.height * 4;
         bytes += 2 * 4 * 4 * t.hubRadius * t.hubRadius;

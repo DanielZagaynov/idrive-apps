@@ -185,14 +185,11 @@ const attrs = {
     statusCarSpeed2: new Attr(() => (car.v.speedKmh === undefined ? undefined : { speedVehicleCentreOfGravity: Math.round(car.v.speedKmh / 0.015625) })),
     statusEngineSpeed2: new Attr(() => (car.v.rpm === undefined ? undefined : { actualValueRPMEngineCrankshaft: Math.round(car.v.rpm / 0.25) })),
     statusGearboxDrive: new Attr(() => (car.v.stage === undefined ? undefined : { statusActualStageDrive: car.v.stage, statusActualGearDrive: car.v.gearWire }), true),
-    DataPowerTrain2: new Attr(() => undefined, true),
-    statusEngineTemperature: new Attr(() => (car.v.oilC === undefined ? undefined : { temperatureEngineOilDrive: car.v.oilC + 48, temperatureEngineDrive: car.v.oilC + 40 })),
-    statusRangeTankStatus: new Attr(() => (car.v.fuelL === undefined ? undefined : { fluidLevelFuelTank: car.v.fuelL, range: 400 }))
+    DataPowerTrain2: new Attr(() => undefined, true)
 };
 const IFACES = {
     'de.bmw.infotainment.vehicle.Vehicle2': ['statusCarSpeed2'],
-    'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2', 'statusEngineTemperature'],
-    'de.bmw.infotainment.KombiIF': ['statusRangeTankStatus'],
+    'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2'],
     'de.bmw.infrastructure.VehicleInformation': ['statusGearboxDrive', 'DataPowerTrain2']
 };
 const someipBuilders = {
@@ -326,9 +323,9 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
     for (let i = 3; i < l.img.length; i += 4) if (l.img[i] > 128) n++;
     return n;
 }
-/* What a theme puts on the renderer: its plates, a level per scale (speed,
- * rpm, and fuel and temp when it has them), 2 needles, 2 hubs, its readouts. */
-const levelCount = (t) => 2 + (t.fuel ? 1 : 0) + (t.temp ? 1 : 0);
+/* What a theme puts on the renderer: its plates, a level per scale, 2
+ * needles, 2 hubs, its readouts. */
+const levelCount = () => 2;
 const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + 4 + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }
 
@@ -363,7 +360,7 @@ async function run() {
     await wait(50);
     if (reports.join() !== 'hidden,active,visible') fail(`the app back on top reported: ${reports.join(', ')}`);
 
-    drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2, fuelL: 40, oilC: 104 });
+    drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2 });
     await wait(800);
     step('parked, engine idling');
     if (visible() !== layers.size) fail('not all layers visible with a fresh speed');
