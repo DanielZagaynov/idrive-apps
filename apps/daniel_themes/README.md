@@ -54,7 +54,10 @@ open.
   not see-through: cluster-render has 16 MB of picture memory for all its
   clients (an image counting twice), and a theme over it loses layers (in
   0.1.9 the glow bars were missing and a black box showed). tools/check.js
-  fails a theme over 15 MiB (the limit is 16 MiB).
+  fails a theme over 12 MiB: the limit is 16 MiB for all clients, and Maps
+  on cluster's 1088x480 video takes 3.2 of it. The speed and rpm glow bands
+  go as 8 pieces each, cropped along the scale (a band's box is mostly
+  empty), and are asked for last, so a shortfall costs the glow first.
 - Its tile, **Cluster Themes**, opens one page: what the theme is doing
   ("On the cluster", "Hidden: no speed from the car yet", "Waiting for
   Cluster renderer…"), **Turn theme off / on**, **Turn glow off / on**

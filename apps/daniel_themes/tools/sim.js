@@ -291,23 +291,26 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const visible = () => Array.from(layers.values()).filter((l) => l.visible).length;
 const status = () => shown.themesStatus && shown.themesStatus.Text;
 const MPH = 1 / 0.621371;
-const { aim, levelBand } = require('../src/cluster.js');
+const { aim, levelBand, splitBand, BAND_PIECES } = require('../src/cluster.js');
 const themeOf = (id) => JSON.parse(fs.readFileSync(path.join(APP, 'package', 'assets', id, 'theme.json'), 'utf8'));
 let theme = themeOf('christmas');
 /* The level band lit exactly up to value: every band pixel at or below it, none above. */
 let bands = {};
 function levelAt(g, value) {
-    const b = bands[g] || (bands[g] = levelBand(theme[g], theme.level));
+    const pieces = bands[g] || (bands[g] = splitBand(levelBand(theme[g], theme.level), BAND_PIECES));
+    let wrong = 0, lit = 0, all = 0;
+    for (const b of pieces) {
     const l = Array.from(layers.values()).find((q) => q.x === b.x && q.y === b.y && q.iw === b.w && q.ih === b.h);
     if (!l) { fail(`no level layer for ${g}`); return; }
-    let wrong = 0, lit = 0;
+    all += b.idx.length;
     for (let k = 0; k < b.idx.length; k++) {
         const a = l.img[b.idx[k] * 4 + 3], want = b.val[k] <= value ? b.rgba[b.idx[k] * 4 + 3] : 0;
         if (Math.abs(b.val[k] - value) < 0.01) continue;   // exactly at the value: either is right
         if (a !== want) wrong++;
         if (a) lit++;
     }
-    if (wrong) fail(`${g} level at ${value}: ${wrong} of ${b.idx.length} pixels wrong`);
+    }
+    if (wrong) fail(`${g} level at ${value}: ${wrong} of ${all} pixels wrong`);
     if (value > 0 && !lit) fail(`${g} level at ${value}: nothing lit`);
     return lit;
 }
@@ -328,7 +331,7 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
 }
 /* What a theme puts on the renderer: its plates, a level per scale, 2
  * needles, 2 hubs, its readouts. */
-const levelCount = () => 2;             // the glow; the fuel fill stays with it off
+const levelCount = () => 2 * BAND_PIECES;   // the glow, in pieces; the fuel and temperature gauges stay with it off
 const fuelCount = (t) => (t.fuel ? 1 : 0) + (t.temp ? 1 : 0);   // the fuel and temperature gauges
 const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + fuelCount(t) + 4 + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }

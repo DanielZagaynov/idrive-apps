@@ -211,7 +211,7 @@ Object.keys(Car.FIELDS).forEach((iface) => {
     });
 });
 const { decode } = require('../src/png.js');
-const { levelBand } = require('../src/cluster.js');
+const { levelBand, splitBand, BAND_PIECES } = require('../src/cluster.js');
 const allowRender = process.argv.indexOf('--allow-render-plate') >= 0;
 const warnings = [];
 const assetsDir = path.join(APP, tree, 'assets');
@@ -242,7 +242,7 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         });
         if (!(t.plates || []).length) fail(`theme ${th.id}: no plates (node tools/build_assets.js)`);
         ['speed', 'rpm'].forEach((g) => {
-            if (t[g] && t.level) { const b = levelBand(t[g], t.level); bytes += b.w * b.h * 4; }
+            if (t[g] && t.level) splitBand(levelBand(t[g], t.level), BAND_PIECES).forEach((b) => { bytes += b.w * b.h * 4; });
         });
         ['fuel', 'temp'].filter((g) => t[g]).forEach((g) => ['fill', 'vals'].concat(t[g].frames ? ['frames'] : []).forEach((k) => {
             const img = png(t[g][k]);
@@ -252,7 +252,7 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         bytes += 2 * 4 * 4 * t.hubRadius * t.hubRadius;
         Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });
         const mib = 2 * bytes / 1048576;
-        if (mib > 15) fail(`theme ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory, over 15 (of the 16 MiB all clients share: src/compositor.h pixel_bytes)`);
+        if (mib > 12) fail(`theme ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory, over 12 (of the 16 MiB all clients share, src/compositor.h pixel_bytes: Maps on cluster's 1088x480 video takes 3.2)`);
         else console.log(`  ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory`);
         png('hub_speed.png', 2 * t.hubRadius, 2 * t.hubRadius);
         png('hub_rpm.png', 2 * t.hubRadius, 2 * t.hubRadius);

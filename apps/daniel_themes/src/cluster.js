@@ -122,6 +122,34 @@ function levelBand(scale, lv) {
 }
 
 /* How many of the band's pixels (sorted by value) light at value v. */
+/* A band in n pieces along its scale, each cropped to its own pixels: a band
+ * is a thin strip, its box mostly empty, and cluster-render's picture memory
+ * (16 MiB) is shared with Maps on cluster's video (about 3.2 MiB). */
+const BAND_PIECES = 8;
+function splitBand(b, n) {
+    const out = [], len = b.idx.length;
+    for (let c = 0; c < n; c++) {
+        const s = Math.floor(c * len / n), e = Math.floor((c + 1) * len / n);
+        if (e <= s) continue;
+        let x0 = b.w, y0 = b.h, x1 = -1, y1 = -1;
+        for (let k = s; k < e; k++) {
+            const i = b.idx[k], x = i % b.w, y = (i / b.w) | 0;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+        const w = x1 - x0 + 1, h = y1 - y0 + 1, rgba = Buffer.alloc(w * h * 4), idx = new Int32Array(e - s);
+        for (let k = s; k < e; k++) {
+            const i = b.idx[k], x = i % b.w - x0, y = ((i / b.w) | 0) - y0, j = y * w + x;
+            b.rgba.copy(rgba, j * 4, i * 4, i * 4 + 4);
+            idx[k - s] = j;
+        }
+        out.push({ x: b.x + x0, y: b.y + y0, w, h, rgba, idx, val: b.val.slice(s, e), top: b.top });
+    }
+    return out;
+}
+
 function litCount(band, v) {
     let a = 0, b = band.val.length;
     while (a < b) { const m = (a + b) >> 1; if (band.val[m] <= v) a = m + 1; else b = m; }
@@ -275,8 +303,9 @@ class ClusterTheme extends EventEmitter {
 
     _makeLevel(g) {
         if (!this.theme.level) return;
-        const b = levelBand(this.theme[g], this.theme.level);
-        this.levels[g] = { band: b, img: Buffer.alloc(b.w * b.h * 4), lit: 0 };
+        splitBand(levelBand(this.theme[g], this.theme.level), BAND_PIECES).forEach((b, i) => {
+            this.levels[`${g}${i}`] = { band: b, img: Buffer.alloc(b.w * b.h * 4), lit: 0, of: g };
+        });
     }
 
     /* Reads the theme's files at once. Throws when one is missing or broken. */
@@ -314,11 +343,14 @@ class ClusterTheme extends EventEmitter {
             const ref = this.refs[`plate${i ? i + 1 : ''}`] = cr.image(Object.assign({}, base, { z: 0, x: p.x, y: p.y, w: p.img.width, h: p.img.height }));
             cr.pixels(ref, null, p.img.data);
         });
-        Object.keys(this.levels).forEach((g) => {
+        /* Asked for in order of need: when the renderer's picture memory runs
+         * short (another app's video), the glow is what goes without. */
+        const levelLayers = (glow) => Object.keys(this.levels).filter((g) => !!this.levels[g].of === glow).forEach((g) => {
             const l = this.levels[g], b = l.band;
             this.refs[`level_${g}`] = cr.image(Object.assign({}, base, { z: 1, x: b.x, y: b.y, w: b.w, h: b.h }));
             cr.pixels(this.refs[`level_${g}`], null, l.img);
         });
+        levelLayers(false);
         ['speed', 'rpm'].forEach((g) => {
             const pv = t[g].pivot, n = t.needle, hr = t.hubRadius;
             const ref = this.refs[`needle_${g}`] = cr.image(Object.assign({}, base, {
@@ -334,6 +366,7 @@ class ClusterTheme extends EventEmitter {
             this.refs[`text_${k}`] = cr.image(Object.assign({}, base, { z: 2, x: b[0], y: b[1], w: b[2], h: b[3] }));
             cr.pixels(this.refs[`text_${k}`], null, r.img);
         });
+        levelLayers(true);
         Object.keys(this.refs).forEach((k) => { if (!this.refs[k]) throw new Error(`cluster-render client refused layer ${k}`); });
         /* The client keeps each picture whole (it sends them again after a
          * reconnect): the decoded copies here are not needed any more, and
@@ -404,8 +437,10 @@ class ClusterTheme extends EventEmitter {
         this._needle('rpm', aim(t.rpm, rpm));
         if (now - this.lastLevel >= LEVEL_MS) {
             this.lastLevel = now;
-            if (this.levels.speed) this._level('speed', spd);
-            if (this.levels.rpm) this._level('rpm', rpm);
+            Object.keys(this.levels).forEach((k) => {
+                const of = this.levels[k].of;
+                if (of) this._level(k, of === 'speed' ? spd : rpm);
+            });
             if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);
             if (this.levels.temp) this._temp(typeof d.oilC === 'number' ? d.oilC : null);
         }
@@ -465,4 +500,4 @@ class ClusterTheme extends EventEmitter {
     }
 }
 
-module.exports = { ClusterTheme, aim, texts, levelBand, litCount, findAssets, TARGET };
+module.exports = { ClusterTheme, aim, texts, levelBand, splitBand, BAND_PIECES, litCount, findAssets, TARGET };
