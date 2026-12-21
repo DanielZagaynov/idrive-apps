@@ -217,9 +217,18 @@ const logger = {
     error: (m) => { log.push(`error ${m}`); fail(m); }, debug: () => {}
 };
 const byName = {}, shown = {};
+/* The HMI has none of a page's rows until the app pushes them with the
+ * state's updateResources(): opened before that, the page is black. */
+const pushed = new Set(), openedBlank = [];
+let refusePush = 1;                     // this many pushes fail first (an HMI still starting)
 Object.keys(ui.containers).forEach((cid) => {
     const c = ui.containers[cid], state = new EventEmitter();
     state.getId = () => Number(cid); state.name = c.name; byName[c.name] = state;
+    state.updateResources = () => {
+        if (refusePush > 0) { refusePush--; return Promise.reject(new Error('HMI not ready')); }
+        pushed.add(c.name);
+        return Promise.resolve();
+    };
     Object.keys(c.components).forEach((id) => {
         const desc = c.components[id], comp = new EventEmitter(), row = desc.rows[0] || {};
         comp.getId = () => Number(id);
@@ -237,8 +246,8 @@ const rhmi = new EventEmitter();
 const entryStates = {};
 rhmi.getByName = (n) => byName[n] || null;
 rhmi.mapEntryState = (uuid, st) => { entryStates[uuid] = st; return Promise.resolve(); };
-rhmi.openEntryState = (uuid) => { const st = entryStates[uuid]; if (st) st.emit('visible', { visible: true }); return Promise.resolve(); };
-let availability = null;
+rhmi.openEntryState = (uuid) => { const st = entryStates[uuid]; if (st && !pushed.has(st.name)) openedBlank.push(st.name); if (st) st.emit('visible', { visible: true }); return Promise.resolve(); };
+let availability = null, pushedAtEnable = 0;
 /* what the app reported to MainApp, in order: 'active', 'visible', 'hidden' */
 const reports = [];
 let sdkApp = null;
@@ -261,7 +270,7 @@ class OnlineApp extends EventEmitter {
     destroyBundles() { return Promise.resolve(); }
     getEntryPoints() {
         return appDescription.application.entryPoints.map((d) => ({
-            getDescription: () => d, init: () => Promise.resolve(), setAvailability: (s) => { availability = s; return Promise.resolve(); }
+            getDescription: () => d, init: () => Promise.resolve(), setAvailability: (s) => { availability = s; pushedAtEnable = pushed.size; return Promise.resolve(); }
         }));
     }
 }
@@ -343,12 +352,14 @@ server.listen(PIPE, () => {
 });
 
 async function run() {
+    /* the first push is refused: the tile must still come, and opening it must push again */
     await wait(1500);
     step('started, no car data');
     if (!stats.hellos) fail('the app never said hello to cluster-render');
     if (layers.size !== layersFor(theme)) fail(`${layers.size} layers, expected ${layersFor(theme)} (plates, levels, 2 needles, 2 hubs, readouts)`);
     if (visible()) fail('layers visible before the car sent a speed');
     if (availability !== 'ENABLED') fail(`tile ${availability}`);
+    if (pushedAtEnable) fail('the refused first push of the page counted as done');
     if (reports[0] !== 'active') fail(`MainApp was not told the app is active at start (reports: ${reports.join(', ')})`);
 
     /* the tile tapped: the page opens and MainApp hears it is visible (the
@@ -358,6 +369,7 @@ async function run() {
     await wait(100);
     step(`tile tapped: reports ${reports.join(', ')}`);
     if (reports.indexOf('visible') < 0 || reports.indexOf('active') < 0) fail('opening the tile did not report the app active and visible');
+    if (openedBlank.length) fail(`${openedBlank.join(', ')} opened before its rows were pushed (updateResources): a black page on the car`);
     if (!shown.themesStatus.Text || shown.themesStatus.Text === 'Starting') fail(`the page reads "${shown.themesStatus.Text}" after opening`);
     reports.length = 0;
     byName.ST_Themes_Main.emit('visible', { visible: false });

@@ -58,6 +58,8 @@ open.
   on cluster's 1088x480 video takes 3.2 of it. The speed and rpm glow bands
   go as 8 pieces each, cropped along the scale (a band's box is mostly
   empty), and are asked for last, so a shortfall costs the glow first.
+- The page's rows are pushed to the HMI (`updateResources`) before the tile is
+  enabled; without that the page opens black.
 - Its tile, **Cluster Themes**, opens one page: what the theme is doing
   ("On the cluster", "Hidden: no speed from the car yet", "Waiting for
   Cluster renderer…"), **Turn theme off / on**, **Turn glow off / on**

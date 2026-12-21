@@ -36,6 +36,7 @@ const PRESS_DEDUPE_MS = 400;
 const GATE_MS = 250;                    // how often the show rule is looked at
 const RENDERER_MISSING_MS = 15000;      // no answer from cluster-render this long: say it is not installed
 const CLUSTER_AFTER_MS = 20000;         // the theme starts by then even if the page setup never finishes
+const PUSH_MS = 4000;                   // the HMI's answer to the page's rows is waited for this long
 const HIDE_SETTLE_MS = 300;            // a page hidden this long (not shown again meanwhile) counts as gone
 
 /* Where the app keeps its files: next to its installed package on the car;
@@ -108,6 +109,7 @@ class Themes extends OnlineApp {
         this._statusText = '';
         this._themes = [];
         this._visible = false;
+        this._pagePushed = false;          // the HMI has the page's rows
         this._hideTimer = null;
 
         /* MainApp stops an app that does not report itself active once its
@@ -304,7 +306,8 @@ class Themes extends OnlineApp {
         });
 
         const foreground = this._startedForeground();
-        return this._registerEntryPoint()
+        return this._pushPage()
+            .then(() => this._registerEntryPoint())
             .then(() => {
                 if (foreground) this.registerActive();
                 return this.initialized();
@@ -315,6 +318,21 @@ class Themes extends OnlineApp {
                 const last = this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid();
                 return last ? this._open(last) : undefined;
             });
+    }
+
+    /* Gives the HMI the page's rows, as the Store and Maps on cluster do
+     * before their tile is enabled: a page opened without them is black.
+     * Never holds up the tile for longer than PUSH_MS; a push that failed is
+     * made again when the page opens. */
+    _pushPage() {
+        if (this._pagePushed) return Promise.resolve();
+        let timer;
+        const push = Promise.resolve()
+            .then(() => this._main.updateResources())
+            .then(() => { this._pagePushed = true; logger.info('page rows pushed'); })
+            .catch((err) => logger.warn(`page rows not pushed: ${err && err.message}`));
+        const limit = new Promise((resolve) => { timer = setTimeout(resolve, PUSH_MS); });
+        return Promise.race([push, limit]).then(() => clearTimeout(timer));
     }
 
     _startedForeground() {
@@ -366,8 +384,11 @@ class Themes extends OnlineApp {
     _open(uuid) {
         if (this._stopping || !this.rhmiApplication || !uuid) return Promise.resolve();
         this._setVisible(true);
-        this._render(true);
-        return Promise.resolve(this.rhmiApplication.openEntryState(uuid))
+        return this._pushPage()
+            .then(() => {
+                this._render(true);
+                return this.rhmiApplication.openEntryState(uuid);
+            })
             .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`));
     }
 
