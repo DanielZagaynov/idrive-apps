@@ -24,6 +24,7 @@
  *   ct.update({ speedKmh, rpm, gear, stage, fuelL, rangeKm }); ct.show(true);
  */
 const fs = require('fs');
+const zlib = require('zlib');
 const path = require('path');
 const EventEmitter = require('events');
 const { decode } = require('./png.js');
@@ -67,6 +68,7 @@ function hex(c) {
  * the line the needle follows), so the band ends exactly under the needle.
  * Returns { x, y, w, h, rgba, idx (pixel offsets in the box, by value), val, top }. */
 function levelBand(scale, lv) {
+    if (scale.level) lv = Object.assign({}, lv, scale.level);
     const p = scale.points, pv = scale.pivot, top = p[p.length - 1][0];
     const ang = [];
     p.forEach((q, i) => {
@@ -109,6 +111,7 @@ function levelBand(scale, lv) {
             const al = alpha * Math.max(core, glow);
             if (al <= 0.004) continue;
             const v = p[i][0] + (p[i + 1][0] - p[i][0]) * t, f = Math.max(0, Math.min(1, v / top)), o = (y * w + x) * 4;
+            if (lv.slots && (v / top * lv.slots) % 1 < 0.09) continue;
             const red = cr && v >= scale.redFrom;      // the scale's red zone keeps its colour when lit
             rgba[o] = red ? cr[0] : Math.round(c0[0] + (c1[0] - c0[0]) * f);
             rgba[o + 1] = red ? cr[1] : Math.round(c0[1] + (c1[1] - c0[1]) * f);
@@ -124,7 +127,7 @@ function levelBand(scale, lv) {
 /* How many of the band's pixels (sorted by value) light at value v. */
 /* A band in n pieces along its scale, each cropped to its own pixels: a band
  * is a thin strip, its box mostly empty, and cluster-render's picture memory
- * (16 MiB) is shared with Maps on cluster's video (about 3.2 MiB). */
+ * (16 MiB) is shared with other apps, including the map. */
 const BAND_PIECES = 8;
 function splitBand(b, n) {
     const out = [], len = b.idx.length;
@@ -222,10 +225,17 @@ class ClusterTheme extends EventEmitter {
                 });
             },
             () => {
-                this.needle = decode(read('needle.png'));
-                this.hubs = { speed: decode(read('hub_speed.png')), rpm: decode(read('hub_rpm.png')) };
+                if (this.theme.hubRadius) this.needle = decode(read('needle.png'));
+                this.hubs = {};
+                ['speed','rpm'].forEach((g) => {
+                    if (!this.theme[g].digital) this.hubs[g] = decode(read('hub_' + g + '.png'));
+                });
             },
-            () => { fonts = JSON.parse(read('glyphs.json').toString('utf8')); },
+            () => {
+                const file = this.theme.glyphFile || 'glyphs.json';
+                const data = read(file);
+                fonts = JSON.parse((/\.gz$/.test(file) ? zlib.gunzipSync(data) : data).toString('utf8'));
+            },
             () => this._makeLevel('speed'),
             () => this._makeLevel('rpm'),
             () => { if (this.theme.fuel) this._makeFuel(read); },
@@ -352,6 +362,7 @@ class ClusterTheme extends EventEmitter {
         });
         levelLayers(false);
         ['speed', 'rpm'].forEach((g) => {
+            if (t[g].digital) return;
             const pv = t[g].pivot, n = t.needle, hr = t.hubRadius;
             const ref = this.refs[`needle_${g}`] = cr.image(Object.assign({}, base, {
                 z: 2, x: pv[0] - n.pivotX, y: pv[1] - n.pivotY, w: this.needle.width, h: this.needle.height,
@@ -374,11 +385,21 @@ class ClusterTheme extends EventEmitter {
         this.plates = this.needle = this.hubs = null;
         const names = {};
         Object.keys(this.refs).forEach((k) => { names[this.refs[k]] = k; });
-        cr.on('ready', () => { this.log.info(`cluster-render ready (${cr.backend}: ${cr.targets})`); this.emit('renderer', 'ready'); });
+        // A partial overlay must not obscure the original instruments.
+        // Only the decorative glow layers may be lost under memory pressure.
+        const failed = (ref, reason) => {
+            const name = names[ref];
+            if (!name || /^level_(speed|rpm)/.test(name) || this.blocked || !this.cr) return;
+            this.blocked = true;
+            this.show(false);
+            this.emit('failure', name + ': ' + (reason || 'layer unavailable'));
+        };
+        cr.on('ready', () => { this.blocked = false; this.log.info(`cluster-render ready (${cr.backend}: ${cr.targets})`); this.emit('renderer', 'ready'); });
         cr.on('disconnected', () => { this.log.warn('cluster-render went away'); this.emit('renderer', 'gone'); });
         cr.on('layer', (ref, state, reason) => {
             if (this.layerState[ref] !== state) this.log.info(`layer ${names[ref] || ref}: ${state}${reason ? ` (${reason})` : ''}`);
             this.layerState[ref] = state;
+            if (state === 'error') failed(ref, reason);
             if (ref === this.refs.plate) this.emit('plate', state, reason);
         });
         cr.on('target', (name, state, holder, reason) => {
@@ -387,7 +408,10 @@ class ClusterTheme extends EventEmitter {
             this.log.info(`target ${name}: ${state}${holder ? ` held by ${holder}` : ''}${reason ? ` (${reason})` : ''}`);
             this.emit('target', state, holder, reason);
         });
-        cr.on('refused', (op, ref, reason) => this.log.warn(`cluster-render refused ${op} ${names[ref] || ref}: ${reason}`));
+        cr.on('refused', (op, ref, reason) => {
+            this.log.warn('cluster-render refused ' + op + ' ' + (names[ref] || ref) + ': ' + reason);
+            failed(ref, reason);
+        });
         cr.connect();
         this.timer = setInterval(() => this._tick(), SEND_MS);
     }
@@ -410,11 +434,11 @@ class ClusterTheme extends EventEmitter {
     }
 
     show(on) {
-        if (!this.cr || on === this.shown) return;
+        if (!this.cr || (on && this.blocked) || on === this.shown) return;
         this.shown = on;
         this.log.info(on ? 'theme on the cluster' : 'theme off the cluster');
         if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this.glide = null; this._tick(); }
-        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (this.levelsShown || k.indexOf('level_') !== 0 || k === 'level_fuel' || k === 'level_temp') }));
+        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (k !== 'needle_rpm' || this.rpmKnown) && (this.levelsShown || k.indexOf('level_') !== 0 || k === 'level_fuel' || k === 'level_temp') }));
     }
 
     _tick() {
@@ -433,13 +457,20 @@ class ClusterTheme extends EventEmitter {
             g.at = now;
         }
         const spd = this.glide.speed, rpm = this.glide.rpm;
-        this._needle('speed', aim(t.speed, spd));
-        this._needle('rpm', aim(t.rpm, rpm));
+        if (!t.speed.digital) this._needle('speed', aim(t.speed, spd));
+        if (!t.rpm.digital) {
+            const known = typeof d.rpm === 'number';
+            if (known !== this.rpmKnown) {
+                this.rpmKnown = known;
+                this.cr.set(this.refs.needle_rpm, {visible: known});
+            }
+            if (known) this._needle('rpm', aim(t.rpm, rpm));
+        }
         if (now - this.lastLevel >= LEVEL_MS) {
             this.lastLevel = now;
             Object.keys(this.levels).forEach((k) => {
                 const of = this.levels[k].of;
-                if (of) this._level(k, of === 'speed' ? spd : rpm);
+                if (of) this._level(k, of === 'speed' ? spd : typeof d.rpm === 'number' ? rpm : 0);
             });
             if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);
             if (this.levels.temp) this._temp(typeof d.oilC === 'number' ? d.oilC : null);
@@ -460,7 +491,7 @@ class ClusterTheme extends EventEmitter {
 
     /* Lights the band up to v; sends only the box around the pixels that changed. */
     _level(g, v) {
-        const l = this.levels[g], b = l.band, n = litCount(b, Math.max(0, v));
+        const l = this.levels[g], b = l.band, n = v > 0 ? litCount(b, v) : 0;
         if (n === l.lit) return;
         const from = Math.min(n, l.lit), to = Math.max(n, l.lit), on = n > l.lit;
         let x0 = b.w, y0 = b.h, x1 = 0, y1 = 0;

@@ -1,14 +1,10 @@
 'use strict';
 /**
- * Makes car themes from the designer's round-gauge presets (designer/index.html):
- * for each one, its plate (assets/<id>_plate.png: everything on the cluster that
- * does not move) and its theme (themes/<id>.json: where the numbers sit, the
- * needle, the level band, the readouts), both drawn by the designer's own code
- * in a headless browser. Then run node tools/build_assets.js.
+ * Exports the legacy designer's round-dial presets to sim-out/designer/.
+ * These presets predate the fitted instruments. Keep experiments separate
+ * from the production layouts and their source artwork.
  *
  *   node tools/export_designer.js [--browser <msedge or chrome>] [<preset id>...]
- *
- * Only for changing a preset: the outputs are committed, the car never runs this.
  */
 const fs = require('fs');
 const os = require('os');
@@ -17,6 +13,7 @@ const http = require('http');
 const cp = require('child_process');
 
 const APP = path.join(__dirname, '..');
+const DEST = path.join(APP, 'sim-out', 'designer');
 const PRESETS = ['b_classic', 'b_track', 'b_stealth', 'b_sunset', 'b_glacier'];
 const argv = process.argv.slice(2);
 const bi = argv.indexOf('--browser');
@@ -71,6 +68,8 @@ function themeText(t) {
 }
 
 async function main() {
+    fs.mkdirSync(path.join(DEST, 'themes'), { recursive: true });
+    fs.mkdirSync(path.join(DEST, 'assets'), { recursive: true });
     const srv = await serve();
     const base = `http://127.0.0.1:${srv.address().port}/designer/index.html`;
     try {
@@ -79,13 +78,13 @@ async function main() {
             const m = dom.match(/<pre id="theme">([\s\S]*?)<\/pre>/);
             if (!m) throw new Error(`${id}: the designer gave no theme (${(dom.match(/EXPORT-ERROR[^<]*/) || ['no page'])[0]})`);
             const t = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
-            const png = path.join(APP, t.plate);
+            const png = path.join(DEST, t.plate);
             if (fs.existsSync(png)) fs.unlinkSync(png);
             await browser([`--screenshot=${png}`, '--window-size=1920,720', `${base}?export=${id}`]);
             const b = fs.existsSync(png) ? fs.readFileSync(png) : null;
             if (!b || b.readUInt32BE(16) !== 1920 || b.readUInt32BE(20) !== 720) throw new Error(`${id}: no 1920x720 screenshot at ${t.plate}`);
-            fs.writeFileSync(path.join(APP, 'themes', `${t.id}.json`), themeText(t));
-            console.log(`${id}: themes/${t.id}.json, ${t.plate}`);
+            fs.writeFileSync(path.join(DEST, 'themes', `${t.id}.json`), themeText(t));
+            console.log(`${id} in ${DEST}: themes/${t.id}.json, ${t.plate}`);
         }
     } finally {
         srv.close();

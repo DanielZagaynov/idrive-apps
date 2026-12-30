@@ -1,0 +1,416 @@
+'use strict';
+/* Native iDrive widgets remain the underlying page. With mgu-render,
+ * draw a carousel in the same area. Only pre-rendered
+ * samples go here. Browsing never allocates cluster layers. */
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { decode } = require('./png.js');
+const { RenderClient, imageOp } = require('./mgu_render_client.js');
+
+const W = 1600,
+    H = 570;
+const BUTTONS = [
+    { x: 621, w: 358, name: 'apply' },
+    { x: 305, w: 280, name: 'toggle' },
+    { x: 1015, w: 280, name: 'glow' }
+];
+const wrap = (v, n) => ((v % n) + n) % n;
+const packed = (hex, alpha) => (parseInt(hex.slice(1), 16) * 256 + alpha) >>> 0;
+const keys = ['toggle', 'apply', 'glow'];
+const control = (n) => n === 1 || n === 2;
+
+/* Recorded image and shape ops, consumed by RenderClient.frame. Text is
+ * baked at build time. No canvas, browser or system fonts on the car. */
+class Frame {
+    constructor(bank) {
+        this.bank = bank;
+        this.images = new Set();
+        this.f = new Float32Array(2048);
+        this.u = new Uint32Array(this.f.buffer);
+        this.n = 0;
+    }
+    shape(op, coords, color) {
+        this.u[this.n++] = op;
+        this.f.set(coords, this.n);
+        this.n += coords.length;
+        this.u[this.n++] = color;
+    }
+    box(x, y, w, h, r, color) {
+        this.shape(4, [x, y, w, h, r], color);
+    }
+    line(x, y, xx, yy, d, color) {
+        this.shape(9, [x, y, xx, yy, d], color);
+    }
+    pic(key, x, y, w, h, r) {
+        const img = this.bank.get(key);
+        this.images.add(img.imageId);
+        this.u.set(imageOp(img.imageId, x - w / 2, y - h / 2, w, h, r || 0), this.n);
+        this.n += 7;
+    }
+    text(key, x, y, k) {
+        const im = this.bank.get(key);
+        this.pic(key, x, y, im.w * (k || 1), im.h * (k || 1));
+    }
+    words() {
+        return this.u.subarray(0, this.n);
+    }
+}
+
+class Pictures {
+    constructor(assets) {
+        this.assets = assets;
+        this.labels = JSON.parse(fs.readFileSync(path.join(assets, 'gallery.json'), 'utf8'));
+        this.imageById = new Map();
+        this.entries = new Map();
+        this.seq = 0;
+    }
+    get(key) {
+        if (this.entries.has(key)) return this.entries.get(key);
+        const raw =
+            key[0] === '@'
+                ? fs.readFileSync(path.join(this.assets, key.slice(1), 'preview.png'))
+                : Buffer.from(this.labels[key], 'base64');
+        const img = decode(raw);
+        const item = { imageId: ++this.seq, w: img.width, h: img.height, data: img.data };
+        this.imageById.set(item.imageId, item);
+        this.entries.set(key, item);
+        return item;
+    }
+    prune(keep, gpu) {
+        this.entries.forEach((img, key) => {
+            if (keep && keep.has(img.imageId)) return;
+            gpu.dropImage(img);
+            this.entries.delete(key);
+            this.imageById.delete(img.imageId);
+        });
+    }
+}
+
+function draw(bank, state, offset) {
+    const f = new Frame(bank),
+        list = state.themes,
+        idx = state.index;
+    const t = list[idx],
+        color = t.accent,
+        selected = t.id === state.active;
+    f.shape(1, [], 0x070d15ff);
+    f.box(0, 0, W, 78, 0, 0x0b131eff);
+    f.line(0, 78, W, 78, 1, 0x324050ff);
+    f.box(44, 35, 12, 12, 6, state.status === 'live' ? 0x68efbaff : 0xd2a656ff);
+    const status = state.status === 'live' && !selected ? 'preview' : state.status;
+    f.text(status, 76 + bank.get(status).w / 2, 40);
+    f.text(t.id, W / 2, 39);
+    f.text('count' + idx, 1480, 40);
+    // The outgoing card shrinks towards its neighbour as the new one grows.
+    for (let i = -2; i <= 2; i++) {
+        const pos = i + offset,
+            a = Math.abs(pos);
+        if (a > 1.56) continue;
+        const item = list[wrap(idx + i, list.length)];
+        const cx = 800 + pos * 735,
+            focus = Math.max(0, 1 - a);
+        const w = 484 + 364 * focus,
+            h = (w * 3) / 8;
+        f.box(cx - w / 2 - 3, 256 - h / 2 - 3, w + 6, h + 6, 19, packed(color, Math.round(35 + 148 * focus)));
+        f.pic('@' + item.id, cx, 256, w, h, 16);
+        if (a > 0) f.box(cx - w / 2, 256 - h / 2, w, h, 16, packed('#030811', Math.round(110 * Math.min(1, a))));
+    }
+    if (Math.abs(offset) < 0.08) {
+        f.text(list[wrap(idx - 1, list.length)].id, 157, 387, 0.58);
+        f.text(list[wrap(idx + 1, list.length)].id, 1443, 387, 0.58);
+        [-1, 1].forEach((dir) => {
+            const x = 800 + dir * 458;
+            if (state.focus === (dir < 0 ? 'previous' : 'next')) {
+                f.box(x - 28, 218, 56, 76, 20, packed(color, 255));
+                f.box(x - 25, 221, 50, 70, 17, 0x192b3fff);
+            }
+            f.line(x - dir * 7, 238, x + dir * 8, 256, 5, 0xe9f1ffff);
+            f.line(x + dir * 8, 256, x - dir * 7, 274, 5, 0xe9f1ffff);
+        });
+    }
+    list.forEach((entry, i) => {
+        const x = 800 + (i - (list.length - 1) / 2) * 24;
+        f.box(x - (i === idx ? 9 : 4), 441, i === idx ? 18 : 8, 8, 4, i === idx ? packed(color, 255) : 0x425166ff);
+    });
+    for (const b of BUTTONS) {
+        const on = b.name === 'toggle' ? state.enabled : state.glow;
+        const apply = b.name === 'apply',
+            focused = state.focus === b.name;
+        if (focused) f.box(b.x - 3, 473, b.w + 6, 78, 18, packed(color, 255));
+        f.box(b.x, 476, b.w, 72, 15, focused ? 0x192b3fff : 0x101d2bff);
+        if (apply) {
+            f.text(selected && state.status !== 'failed' ? (state.enabled ? 'current' : 'enable') : 'apply', 800, 512);
+        } else {
+            f.text(b.name, b.x + 95, 512);
+            f.box(b.x + 181, 494, 70, 36, 18, on ? packed(color, 255) : 0x445363ff);
+            f.box(b.x + (on ? 219 : 185), 498, 28, 28, 14, on ? 0x0b111aff : 0xe2e8f1ff);
+        }
+    }
+    return f;
+}
+
+class Gallery {
+    constructor(assets, log, state, act, fallback) {
+        this.assets = assets;
+        this.log = log;
+        this.state = state;
+        this.act = act;
+        this.fallback = fallback;
+        this.focus = 'apply';
+        this.visible = false;
+        this.shown = false;
+        this.ready = false;
+        this.gpu = new RenderClient('daniel_themes', log, { mode: 'layer' });
+        const gpu = this.gpu;
+        gpu.on('ready', (screen, info) => {
+            this.controller = !!(info && info.controller);
+            this.ready = !!(
+                info &&
+                (info.controller || info.touch) &&
+                info.modes.indexOf('layer') >= 0 &&
+                info.appArea.w &&
+                info.appArea.h
+            );
+            if (!this.ready) return;
+            const b = info.appArea,
+                scale = Math.min(b.w / W, b.h / H);
+            gpu.place({ x: b.x, y: b.y, w: b.w, h: b.h, scale, ox: (b.w - W * scale) / 2, oy: (b.h - H * scale) / 2 });
+            gpu.fps(24);
+            if (this.visible) this.show(true);
+        });
+        gpu.on('ccu', (e) => this.knob(e));
+        gpu.on('touch', (phase, x, y) => this.touch(phase, x, y));
+        gpu.on('state', (s) => {
+            const wasCovered = this.covered;
+            this.covered = !s.onScreen || !s.front;
+            if (this.covered) {
+                this.last = null;
+                this.down = null;
+            } else if (wasCovered && this.shown) this.paint();
+        });
+        gpu.on('close', () => {
+            this.ready = false;
+            const visible = this.visible;
+            this.unavailable();
+            this.visible = visible;
+        });
+        gpu.on('closed', () => this.unavailable());
+        gpu.on('renderer-error', () => {
+            this.ready = false;
+            this.unavailable();
+        });
+        gpu.on('tick', () => {
+            if (this.slide) this.paint();
+        });
+    }
+    open() {
+        if (this.connected) return;
+        this.connected = true;
+        this.gpu.connect();
+    }
+    unavailable() {
+        if (!this.shown) return;
+        const visible = this.visible;
+        this.show(false);
+        if (visible) this.fallback();
+    }
+    show(yes) {
+        this.visible = yes;
+        const on = yes && this.ready;
+        if (on === this.shown) return;
+        this.shown = on;
+        this.last = null;
+        this.down = null;
+        this.focus = (!this.controller && this.nativeFocus) || 'apply';
+        this.slide = null;
+        this.covered = false;
+        const gpu = this.gpu;
+        if (on) {
+            try {
+                this.bank = gpu.kit = new Pictures(this.assets);
+                this.paint();
+                if (!this.shown) return;
+                gpu.claim([{ x: 0, y: 0, w: W, h: H }]);
+                gpu.show(true);
+                gpu.grab(this.controller);
+                // Static menus need a heartbeat, even if the renderer loses a tick.
+                this.pulse = setInterval(() => this.paint(), 650);
+            } catch (e) {
+                this.log.warn('Gallery: ' + e.message);
+                this.unavailable();
+            }
+        } else {
+            clearInterval(this.pulse);
+            gpu.grab(false);
+            gpu.claim([]);
+            gpu.show(false);
+            if (this.bank) this.bank.prune(null, gpu);
+            this.bank = gpu.kit = null;
+        }
+    }
+    paint(step) {
+        if (!this.shown) return;
+        if (step) this.slide = { at: Date.now(), dir: Math.sign(step) };
+        let offset = 0;
+        if (this.slide) {
+            const t = Math.min(1, Math.max(0, (Date.now() - this.slide.at) / 210));
+            offset = this.slide.dir * Math.pow(1 - t, 3);
+            if (t === 1) this.slide = null;
+        }
+        try {
+            const frame = draw(this.bank, Object.assign({}, this.state(), { focus: this.focus }), offset);
+            this.gpu.frame(frame);
+            // Rapid turns can outlast an animation. Bound the cache on every frame.
+            this.bank.prune(frame.images, this.gpu);
+        } catch (e) {
+            this.log.warn('Gallery frame: ' + e.message);
+            this.unavailable();
+        }
+    }
+    // On cars without a controller gate the real buttons still receive focus
+    // and presses. Mirror the highlight in the drawn carousel, including arrows.
+    proxyFocus(action) {
+        this.nativeFocus = action;
+        if (!this.shown || this.controller || this.focus === action) return;
+        this.focus = action;
+        this.paint();
+    }
+    turn(steps) {
+        if (this.focus === 'apply') this.act('browse', steps);
+        else {
+            this.focus = keys[wrap(keys.indexOf(this.focus) + Math.sign(steps), 3)];
+            this.paint();
+        }
+    }
+    knob(e) {
+        if (!this.controller || !this.shown || this.covered) return;
+        const prev = this.last;
+        this.last = e;
+        if (prev && prev.knob !== 65535 && e.knob !== 65535) {
+            const steps = ((e.knob - prev.knob + 32768) & 65535) - 32768;
+            if (steps && Math.abs(steps) <= 24) this.turn(steps);
+        }
+        if (control(e.press) && (!prev || !control(prev.press))) this.act(this.focus);
+        const dir = (k) =>
+            k === 1 || k === 2
+                ? 'up'
+                : k === 7 || k === 8
+                  ? 'down'
+                  : k === 4 || k === 5
+                    ? 'right'
+                    : k === 10 || k === 11
+                      ? 'left'
+                      : '';
+        const d = dir(e.tilt);
+        if (!d || (prev && d === dir(prev.tilt))) return;
+        if (d === 'up' || d === 'down') {
+            this.focus = d === 'up' ? 'apply' : this.focus === 'toggle' ? 'glow' : 'toggle';
+            this.paint();
+        } else this.turn(d === 'right' ? 1 : -1);
+    }
+    touch(phase, x, y) {
+        if (!this.shown || this.covered) return;
+        if (phase === 'down') this.down = { x, y };
+        if (phase === 'cancel') this.down = null;
+        if (phase !== 'up' || !this.down) return;
+        const dx = x - this.down.x,
+            dy = y - this.down.y;
+        this.down = null;
+        if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+            if (this.controller) this.focus = 'apply';
+            this.act('browse', dx < 0 ? 1 : -1);
+            return;
+        }
+        if (Math.abs(dx) > 22 || Math.abs(dy) > 22) return;
+        if (y >= 470 && y <= 555) {
+            const b = BUTTONS.find((btn) => x >= btn.x && x <= btn.x + btn.w);
+            if (b) {
+                if (this.controller) this.focus = 'apply';
+                this.act(b.name);
+            }
+        } else if (y > 80 && y < 425 && (x < 376 || x > 1224)) {
+            if (this.controller) this.focus = 'apply';
+            this.act('browse', x < 376 ? -1 : 1);
+        }
+    }
+    close() {
+        this.show(false);
+        this.gpu.close();
+    }
+}
+
+// BMW's HMI reads as another user. Keep one read-only preview in RAM,
+// create the new handle before dropping the old one, and serialize fast turns.
+class NativePreview {
+    constructor(rhmi, component, assets, log) {
+        this.rhmi = rhmi;
+        this.component = component;
+        this.assets = assets;
+        this.log = log;
+        this.pending = Promise.resolve();
+        this.serial = 0;
+    }
+    release(file) {
+        if (!file) return Promise.resolve();
+        return Promise.resolve()
+            .then(() => this.rhmi.getResourceBundle().destroyResourceHandles([file]))
+            .catch(() => {})
+            .then(() => {
+                try {
+                    fs.unlinkSync(file);
+                } catch (e) {
+                    /* already gone */
+                }
+            });
+    }
+    show(id, force) {
+        if (!force && id === this.id) return;
+        this.id = id;
+        const serial = ++this.serial;
+        this.pending = this.pending
+            .then(() => {
+                if (serial !== this.serial) return;
+                if (!this.folder) {
+                    const root = fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
+                    this.folder = fs.mkdtempSync(path.join(root, 'cluster-themes-'));
+                    fs.chmodSync(this.folder, 0o755);
+                }
+                const file = path.join(this.folder, serial + '.png'),
+                    old = this.current;
+                fs.writeFileSync(file, fs.readFileSync(path.join(this.assets, id, 'native.png')));
+                fs.chmodSync(file, 0o644);
+                return Promise.resolve()
+                    .then(() => this.rhmi.getResourceBundle().createResourceHandles([file]))
+                    .then(() => this.component.setValue(0, 'Graphic', file, 'ResourceId'))
+                    .then(() => this.rhmi.flush())
+                    .then(
+                        () => {
+                            this.current = file;
+                            return this.release(old);
+                        },
+                        (err) =>
+                            this.release(file).then(() => {
+                                throw err;
+                            })
+                    );
+            })
+            .catch((err) => {
+                if (serial === this.serial) this.id = null;
+                this.log.warn('Preview: ' + err.message);
+            });
+    }
+    close() {
+        this.serial++;
+        return this.pending
+            .then(() => this.release(this.current))
+            .then(() => {
+                try {
+                    if (this.folder) fs.rmdirSync(this.folder);
+                } catch (e) {
+                    /* not empty */
+                }
+            });
+    }
+}
+module.exports = { Gallery, NativePreview, Pictures, draw, wrap, W, H };

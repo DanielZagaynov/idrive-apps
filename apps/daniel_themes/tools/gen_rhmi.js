@@ -6,12 +6,7 @@
  *   package/rhmiData/uiDescriptions/ID7/{application.xml,uiDescription.json}
  *   package/rhmiData/variantGroups/Common/texts/{en_GB,en_US}.json
  *
- * Widgets follow the ones mgu-store's own Store app uses on each head unit
- * (apps/robertn_store/tools/gen_rhmi.js there). Ids share one space across
- * containers, layout groups (100 + 2 * state id, + 1) and components.
- * iDrive 8 states have no ParentState, and its description has the hidden
- * label themesHmiID8 by which src/themes.js knows its widgets.
- *
+ * Widgets and the scalable Graphic cell follow the ID7 Store page.
  *   node tools/gen_rhmi.js
  *
  * To add a page: add a state() to STATES with a parent, give its components
@@ -34,20 +29,14 @@ const button = (id, name, text) => ({ id, kind: 'button', name, text, focusable:
 const label = (id, name, text) => ({ id, kind: 'label', name, text: text || '', focusable: 0 });
 const text = (id, name, t) => ({ id, kind: 'text', name, text: t || '', focusable: 0 });
 
-const media = (primary) => ({ PrimaryText: primary, FrequencyText: '', FrequencyVisible: false,
-    IconVisible: false, ProgressVisible: false, IsPlaying: false });
+const picture = (id, name) => ({ id, kind: 'picture', name, focusable: 0 });
 const WIDGETS = {
     ID7: {
         state: 'LT_State_Wide',
+        picture: () => ({ type: 'label', widget: 'LT_Label_1Graphic_Scalable', cells: {} }),
         button: (c) => ({ type: 'button', widget: 'LT_Button_1Row', cells: { Text: c.text } }),
         label: (c) => ({ type: 'label', widget: 'LT_Label_1Row', cells: { Text: c.text } }),
         text: (c) => ({ type: 'label', widget: 'LT_Label_4Row_1TextDyn', cells: { Text: c.text } })
-    },
-    ID8: {
-        state: 'LT_State_Wide_List',
-        button: (c) => ({ type: 'button', widget: 'LT_Button_MediaEntry_1Row', cells: media(c.text) }),
-        label: (c) => ({ type: 'label', widget: 'LT_ScrollLabel', cells: { Text: c.text } }),
-        text: (c) => ({ type: 'label', widget: 'LT_ScrollLabel', cells: { Text: c.text } })
     }
 };
 
@@ -63,29 +52,20 @@ function state(id, name, titleId, title, parent, components) {
 
 const TITLE = 'Cluster Themes';      // the tile's and the main page's title (SID_THEMES_TITLE)
 
-/* One button per theme the car loads (package/assets/themes.json, written by
- * tools/build_assets.js): themesPick_<id>, showing the theme's name. A theme
- * in themes/ that is not built yet gets no button. */
-const THEMES = JSON.parse(fs.readFileSync(path.join(PKG, 'assets', 'themes.json'), 'utf8')).themes;
-
 const STATES = [
     state(1, 'ST_Themes_Main', 10, TITLE, null, [
-        text(20, 'themesStatus', 'Starting'),
+        label(21, 'themesTheme', 'Theme'),
+        picture(24, 'themesPreview'),
+        button(25, 'themesApply', 'Apply theme'),
+        button(26, 'themesPrevious', 'Previous theme'),
+        button(27, 'themesNext', 'Next theme'),
         button(22, 'themesToggle', 'Turn theme off'),
         button(23, 'themesGlow', 'Turn glow off'),
-        label(21, 'themesTheme', 'Theme')
-    ].concat(THEMES.map((t, i) => button(30 + i, `themesPick_${t.id}`, t.name))))
+        text(20, 'themesStatus', 'Starting')
+    ])
 ];
 
-function statesFor(hmi) {
-    if (hmi === 'ID7') {
-        return STATES;
-    }
-    const states = STATES.map((s) => Object.assign({}, s, { parent: null }));
-    states[0] = Object.assign({}, states[0], { components: states[0].components.concat([
-        Object.assign(label(70, 'themesHmiID8'), { visible: 0 })]) });
-    return states;
-}
+function statesFor() { return STATES; }
 
 const titleWords = (s) => (s.title === TITLE ? { value: `${PREFIX}TITLE`, type: 'StringId' } : words(s.title));
 

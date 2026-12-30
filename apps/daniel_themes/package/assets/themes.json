@@ -2,31 +2,88 @@
   "themes": [
     {
       "id": "christmas",
-      "name": "Christmas Wood"
+      "name": "Christmas Wood",
+      "accent": "#ffba50"
     },
     {
-      "id": "classic",
-      "name": "Classic Blue"
+      "id": "tide",
+      "name": "Koi Tide",
+      "accent": "#ffc460"
     },
     {
-      "id": "glacier",
-      "name": "Glacier"
+      "id": "apex",
+      "name": "Apex",
+      "accent": "#ff3f25"
+    },
+    {
+      "id": "orbit",
+      "name": "Orbital",
+      "accent": "#66caff"
     },
     {
       "id": "minecraft",
-      "name": "Minecraft"
+      "name": "Minecraft",
+      "accent": "#41edcf"
     },
     {
-      "id": "stealth",
-      "name": "Stealth"
+      "id": "monza",
+      "name": "Monza",
+      "accent": "#daff43"
     },
     {
-      "id": "sunset",
-      "name": "Sunset Drive"
+      "id": "clockwork",
+      "name": "Escapement",
+      "accent": "#ffdb85"
+    },
+    {
+      "id": "touring",
+      "name": "Touring",
+      "accent": "#7ce8cb"
+    },
+    {
+      "id": "arcade",
+      "name": "Pixel Coast",
+      "accent": "#24fbff"
+    },
+    {
+      "id": "classic",
+      "name": "Classic Blue",
+      "accent": "#539dff"
+    },
+    {
+      "id": "ember",
+      "name": "Witching Hour",
+      "accent": "#ff9e36"
+    },
+    {
+      "id": "air",
+      "name": "Flight Deck",
+      "accent": "#65e9e4"
+    },
+    {
+      "id": "glacier",
+      "name": "Glacier",
+      "accent": "#76eeff"
+    },
+    {
+      "id": "heritage",
+      "name": "Heritage",
+      "accent": "#ff8c22"
     },
     {
       "id": "track",
-      "name": "Track Tri-Stripe"
+      "name": "Track Tri-Stripe",
+      "accent": "#27cfff"
+    },
+    {
+      "id": "stealth",
+      "name": "Stealth",
+      "accent": "#cbd9eb"
+    },
+    {
+      "id": "sunset",
+      "name": "Sunset Drive",
+      "accent": "#ffb23f"
     }
   ]
 }

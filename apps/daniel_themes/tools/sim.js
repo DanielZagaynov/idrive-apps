@@ -33,9 +33,10 @@ const OUT = path.join(APP, 'sim-out');
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\daniel_themes_sim_${process.pid}` : path.join(os.tmpdir(), `daniel_themes_sim_${process.pid}.sock`);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-sim-'));
 process.env.CLUSTER_RENDER_SOCKET = PIPE;
+process.env.MGU_RENDERD_SOCKET = PIPE + '_native_only';
 process.env.THEMES_DATA = DATA;
 process.env.THEMES_ASSETS = path.join(APP, 'package', 'assets');
-fs.mkdirSync(OUT, { recursive: true });
+if (!fs.existsSync(OUT)) fs.mkdirSync(OUT);
 
 const problems = [];
 const log = [];
@@ -234,7 +235,12 @@ Object.keys(ui.containers).forEach((cid) => {
         comp.getId = () => Number(id);
         shown[desc.name] = {};
         Object.keys(row).forEach((cell) => { const v = row[cell]; shown[desc.name][cell] = v.type === 'StringId' ? texts[v.value] : v.value; });
-        comp.setValue = (r, cell, value) => {
+        comp.setValue = (r, cell, value, type) => {
+            if (desc.name === 'themesPreview' && cell === 'Graphic') {
+                if (type !== 'ResourceId' || !handles.has(value)) fail('invalid preview handle');
+                shown.themesPreview.Graphic=value;
+                return Promise.resolve();
+            }
             if (!Object.prototype.hasOwnProperty.call(row, cell)) return Promise.reject(new Error(`${desc.name} has no cell ${cell}`));
             shown[desc.name][cell] = value;
             return Promise.resolve();
@@ -243,6 +249,12 @@ Object.keys(ui.containers).forEach((cid) => {
     });
 });
 const rhmi = new EventEmitter();
+const handles=new Set();
+rhmi.getResourceBundle=()=>({
+    createResourceHandles(files){ files.forEach(f=>{decode(fs.readFileSync(f)); handles.add(f);}); return Promise.resolve(); },
+    destroyResourceHandles(files){ files.forEach(f=>handles.delete(f)); return Promise.resolve(); }
+});
+rhmi.flush=()=>Promise.resolve();
 const entryStates = {};
 rhmi.getByName = (n) => byName[n] || null;
 rhmi.mapEntryState = (uuid, st) => { entryStates[uuid] = st; return Promise.resolve(); };
@@ -325,8 +337,9 @@ function levelAt(g, value) {
 }
 
 function needleAt(g, value) {
-    const want = aim(theme[g], value), refs = Array.from(layers.values()).filter((l) => l.iw === theme.needle.length + 16);
-    const l = refs[g === 'speed' ? 0 : 1];
+    if(theme[g].digital) return;
+    const want = aim(theme[g], value), l = Array.from(layers.values()).find((layer)=>
+        layer.iw===theme.needle.length+16 && layer.ih===24 && layer.x===theme[g].pivot[0]-theme.needle.pivotX);
     if (!l) { fail(`no ${g} needle layer`); return; }
     if (Math.abs(l.rotate - want.rotate) > 0.3) fail(`${g} needle at ${l.rotate.toFixed(1)} deg for ${value}, expected ${want.rotate.toFixed(1)}`);
     if (Math.abs(l.sx * theme.needle.length - want.length) > 2) fail(`${g} needle ${Math.round(l.sx * theme.needle.length)} px long for ${value}, expected ${Math.round(want.length)}`);
@@ -342,7 +355,7 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
  * needles, 2 hubs, its readouts. */
 const levelCount = () => 2 * BAND_PIECES;   // the glow, in pieces; the fuel and temperature gauges stay with it off
 const fuelCount = (t) => (t.fuel ? 1 : 0) + (t.temp ? 1 : 0);   // the fuel and temperature gauges
-const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + fuelCount(t) + 4 + Object.keys(t.readouts).length;
+const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + fuelCount(t) + (t.speed.digital?0:2) + (t.rpm.digital?0:2) + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }
 
 server.listen(PIPE, () => {
@@ -379,6 +392,20 @@ async function run() {
     await wait(50);
     if (reports.join() !== 'hidden,active,visible') fail(`the app back on top reported: ${reports.join(', ')}`);
 
+    byName.ST_Themes_Main.emit('visible',{visible:true});
+    if (!shown.themesPreview.Graphic || handles.size !== 1) fail('missing native gallery preview');
+    byName.themesPrevious.emit('focus',{value:true});
+    if (sdkApp._gallery.nativeFocus!=='previous') fail('component focus not forwarded to gallery');
+    rhmi.emit('userEvent',{eventType:'FOCUS',sourceId:byName.themesNext.getId(),parameterMap:{0:'1'}});
+    if (sdkApp._gallery.nativeFocus!=='next') fail('raw focus not forwarded to gallery');
+    byName.themesPrevious.emit('action',{row:0});
+    rhmi.emit('userEvent',{eventType:'ACTION',sourceId:byName.themesPrevious.getId()});
+    if (sdkApp._index!==16) fail('previous did not wrap around exactly once');
+    byName.themesNext.emit('action',{row:0});
+    if (sdkApp._index!==0 || stats.hellos!==1) fail('preview changed the active cluster');
+    rhmi.emit('restoreHmi');
+    await wait(150);
+    if (handles.size!==1 || !pushed.size) fail('preview restore left duplicate handles');
     drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2, fuelL: 30, rangeKm: 420, oilC: 104 });
     await wait(800);
     step('parked, engine idling');
@@ -453,11 +480,16 @@ async function run() {
     const list = JSON.parse(fs.readFileSync(path.join(APP, 'package', 'assets', 'themes.json'), 'utf8')).themes;
     for (const t of list.filter((x) => x.id !== 'christmas').concat([{ id: 'christmas' }])) {
         await wait(450);
-        if (!byName[`themesPick_${t.id}`]) { fail(`no button for theme ${t.id}`); continue; }
-        byName[`themesPick_${t.id}`].emit('action', { row: 0 });
+        const before=stats.hellos;
+        byName.themesNext.emit('action',{row:0});
+        await wait(80);
+        if (before!==stats.hellos || sdkApp._settings.theme===t.id) fail('browsing applied '+t.id);
+        const pic=shown.themesPreview.Graphic;
+        if (!pic || !handles.has(pic) || handles.size!==1 || !fs.readFileSync(pic).equals(fs.readFileSync(path.join(pkgDir,'assets',t.id,'native.png')))) fail('wrong native preview: '+t.id);
+        byName.themesApply.emit('action',{row:0});
         theme = themeOf(t.id); bands = {};
         drive({ speedKmh: 90 * MPH, rpm: 5500, stage: 'D', gearWire: 6 });
-        await wait(1500);
+        await wait(1050);
         step(`picked ${theme.name} at 90 mph, 5,500 rpm`);
         const want = layersFor(theme);
         if (layers.size !== want) fail(`${theme.id}: ${layers.size} layers, expected ${want}`);
@@ -467,13 +499,25 @@ async function run() {
         let picked = null;
         try { picked = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')); } catch (e) { /* checked below */ }
         if (!picked || picked.theme !== theme.id) fail(`settings.json after picking ${theme.id}: ${JSON.stringify(picked)}`);
-        const btn = shown[`themesPick_${theme.id}`];
-        if (!btn || !/\(selected\)$/.test(btn.Text)) fail(`${theme.id} button reads "${btn && btn.Text}"`);
+        if (shown.themesApply.Text!=='Selected: '+theme.name) fail('wrong Apply label for '+theme.id);
+        for (const k of ['rpm','range','gear']) if (textInk(theme.readouts[k].box)<=0) fail(theme.id+' missing '+k);
+        const current=sdkApp._theme;
+        if (!current || current.levels.fuel.lit<1 || current.levels.temp.shown!=='54|TEMP') fail(theme.id+' missing corner gauges');
+        if (!current || current.readouts.range.text!=='261') fail(theme.id+' incorrect range');
         if (theme.id !== 'christmas') console.log(`    ${snapshot(`7-${theme.id}.png`)}`);
     }
     drive({ speedKmh: 50 * MPH, rpm: 2000, stage: 'D', gearWire: 4 });
     await wait(600);
 
+    // Glow is expendable. Losing the speed readout must release the overlay.
+    const cr=sdkApp._theme;
+    const refuse=ref=>sockets.forEach(sock=>sendJson(sock,{ev:'error',op:'layer',ref,reason:'memory'}));
+    refuse(cr.refs.level_speed0);
+    await wait(120);
+    if(!visible()) fail('optional glow failure hid instruments');
+    refuse(cr.refs.text_speed);
+    await wait(350);
+    if(visible() || !/could not load/.test(status())) fail('essential layer failure left incomplete instruments visible');
     const hellos = stats.hellos;
     sockets.forEach((s) => s.destroy());
     await wait(2500);
@@ -482,23 +526,19 @@ async function run() {
     if (layers.size !== layersFor(theme) || !Array.from(layers.values()).every((l) => l.have)) fail('layers or their pixels not made again after the restart');
     if (visible() !== layers.size || targetState !== 'shown') fail('not shown again after the restart');
     needleAt('speed', 50);
-    console.log(`    ${snapshot('5-after-restart-50mph.png')}`);
+    console.log('    '+snapshot('5-after-restart-50mph.png'));
+    await sdkApp._preview.close();
+    sdkApp._gallery.close();
+    if (handles.size) fail('leaked preview handles');
 }
 
 function finish() {
     console.log(`  protocol: ${stats.hellos} hello(s), ${stats.json} JSON messages, ${stats.frames} frames, ${(stats.frameBytes / 1048576).toFixed(1)} MiB of pixels`);
-    // the render beside the app's 60 mph frame, to compare by eye
-    try {
-        const render = decode(fs.readFileSync(path.join(APP, 'package', 'assets', 'christmas', 'plate.png')));
-        const sim = decode(fs.readFileSync(path.join(OUT, '2-60mph.png')));
-        const both = Buffer.concat([render.data, sim.data]);
-        fs.writeFileSync(path.join(OUT, 'compare-plate-vs-60mph.png'), encode(1920, 1440, both));
-    } catch (e) { /* the steps above say why */ }
     if (problems.length) {
         console.log(log.map((l) => `    ${l}`).join('\n'));
         console.error(problems.map((p) => `  FAIL ${p}`).join('\n'));
         process.exitCode = 1;
     } else console.log('  ok');
-    try { fs.rmSync(DATA, { recursive: true, force: true }); } catch (e) { /* temp */ }
+    try { fs.unlinkSync(path.join(DATA,'settings.json')); fs.rmdirSync(DATA); } catch (e) { /* temp */ }
     setTimeout(() => process.exit(), 50);
 }

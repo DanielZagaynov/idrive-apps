@@ -229,7 +229,9 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         }
     };
     const t = readJson(`${tree}/assets/${th.id}/theme.json`);
-    const needleImg = png('needle.png');
+    const needleImg = t && t.hubRadius ? png('needle.png') : null;
+    png('preview.png',864,324);
+    png('native.png',960,227);
     if (t) {
         /* The renderer has 16 MB of picture memory for every client, an image
          * layer counting twice its RGBA size: past it, layers are refused
@@ -248,21 +250,23 @@ const themesList = readJson(`${tree}/assets/themes.json`);
             const img = png(t[g][k]);
             if (img && k === 'fill') bytes += img.width * img.height * 4;
         }));
-        if (needleImg) bytes += 2 * needleImg.width * needleImg.height * 4;
-        bytes += 2 * 4 * 4 * t.hubRadius * t.hubRadius;
+        for (const g of ['speed','rpm']) if (t[g] && !t[g].digital) {
+            if (needleImg) bytes += needleImg.width * needleImg.height * 4;
+            bytes += 4 * 4 * t.hubRadius * t.hubRadius;
+            png('hub_'+g+'.png',2*t.hubRadius,2*t.hubRadius);
+        }
+        if (!t.fuel || !t.temp || !t.readouts.range || !t.readouts.rpm || !t.readouts.gear || !t.readouts.speed) fail(th.id + ': incomplete instrument set');
         Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });
         const mib = 2 * bytes / 1048576;
-        if (mib > 12) fail(`theme ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory, over 12 (of the 16 MiB all clients share, src/compositor.h pixel_bytes: Maps on cluster's 1088x480 video takes 3.2)`);
-        else console.log(`  ${th.id}: ${mib.toFixed(1)} MiB of renderer picture memory`);
-        png('hub_speed.png', 2 * t.hubRadius, 2 * t.hubRadius);
-        png('hub_rpm.png', 2 * t.hubRadius, 2 * t.hubRadius);
+        if (mib > 10.67) fail('theme '+th.id+': '+mib.toFixed(3)+' MiB of renderer picture memory exceeds the Christmas Wood budget');
+        else console.log('  '+th.id+': '+mib.toFixed(3)+' MiB of renderer picture memory');
         if (t.plateIsRender) (allowRender ? warnings : errors).push(`assets/${th.id}/plate.png is the render itself, needles and readouts painted in: put the clean plate at ${'themes/' + th.id + '.json'} "plate" and run node tools/build_assets.js`);
         ['speed', 'rpm'].forEach((g) => {
             const sc = t[g];
             if (!sc || !Array.isArray(sc.points) || sc.points.length < 2) { fail(`theme ${th.id}: ${g} needs at least 2 points`); return; }
             sc.points.forEach((p, i) => { if (i && p[0] <= sc.points[i - 1][0]) fail(`theme ${th.id}: ${g} points must rise (${p[0]})`); });
         });
-        const fonts = readJson(`${tree}/assets/${th.id}/glyphs.json`) || {};
+        const fonts = t.glyphFile ? JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir,t.glyphFile)))) : readJson(tree+'/assets/'+th.id+'/glyphs.json') || {};
         const need = { speed: '0123456789', gear: 'PRND123456789', rpm: '0123456789,', range: '0123456789-' };
         Object.keys(t.readouts || {}).forEach((k) => {
             const f = fonts[k];
@@ -273,6 +277,24 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         });
     }
 });
+const gallery = readJson(tree+'/assets/gallery.json') || {};
+const sourceIds = fs.readdirSync(path.join(APP,'themes')).filter(n=>n.endsWith('.json')).map(n=>n.slice(0,-5));
+const ids = ((themesList && themesList.themes)||[]).map(t=>t.id);
+if (ids.length < 17 || new Set(ids).size !== ids.length || sourceIds.sort().join()!==ids.slice().sort().join()) fail('Theme catalog is incomplete or duplicated');
+for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','glow','failed','loading','live','waiting'])) {
+    if (!gallery[key]) fail('Missing gallery label '+key);
+}
+const lock = readJson(tree+'/npm-shrinkwrap.json');
+if(!lock || lock.version !== m.version) fail('Version mismatch in npm-shrinkwrap.json');
+function bytesOnDisk(dir) {
+    return fs.readdirSync(dir).reduce((sum,n)=>{
+        const f=path.join(dir,n),st=fs.statSync(f);
+        return sum+(st.isDirectory()?bytesOnDisk(f):st.size);
+    },0);
+}
+const disk=bytesOnDisk(path.join(APP,tree));
+console.log('  Package: '+(disk/1048576).toFixed(2)+' MiB before linking');
+if (disk >= pkg.oapAppSettings.maxDiskUsage) fail('Package exceeds disk budget');
 if (!themesList || !(themesList.themes || []).length) fail('assets/themes.json lists no theme (node tools/build_assets.js)');
 warnings.forEach((w) => console.warn(`WARN ${w}`));
 

@@ -4,8 +4,7 @@
  * live needles and readouts: speed, rpm and gear from the car
  * (src/car.js), drawn through cluster-render (src/cluster.js). Starts with
  * the head unit (mguAppStartType autostart); its tile opens one page to
- * turn the theme and its glow on or off, pick the theme (one button per
- * theme in assets/themes.json) and see what it is doing.
+ * browse sample previews, apply a theme, and toggle the overlay and glow.
  *
  * The rule that keeps it safe: the theme is on the cluster only while the
  * car's speed is known and fresh (read within 2.5 s). Without it (no
@@ -23,13 +22,15 @@ const logging = require('oap-sdk/src/logging/logging');
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const { ClusterRender } = require('./cluster_render_client.js');
 const { ClusterTheme, findAssets } = require('./cluster.js');
+const { Gallery, NativePreview, wrap } = require('./gallery.js');
 const { Car } = require('./car.js');
 
 const logger = logging.getSDKLogger();
 
 const APP_ID = 'daniel_themes';
 const MAIN = 'ST_Themes_Main';
-const C = { status: 'themesStatus', toggle: 'themesToggle', glow: 'themesGlow', theme: 'themesTheme' };
+const C = { status: 'themesStatus', toggle: 'themesToggle', glow: 'themesGlow', theme: 'themesTheme',
+    preview:'themesPreview', previous:'themesPrevious', next:'themesNext', apply:'themesApply' };
 const BUTTON_CELL = 'Text';            // iDrive 7's LT_Button_1Row (the app is iDrive 7 only)
 const FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK', 'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
 const PRESS_DEDUPE_MS = 400;
@@ -108,6 +109,8 @@ class Themes extends OnlineApp {
         this._bornAt = Date.now();
         this._statusText = '';
         this._themes = [];
+        this._index = 0;
+        this._pageVisible = false;
         this._visible = false;
         this._pagePushed = false;          // the HMI has the page's rows
         this._hideTimer = null;
@@ -148,6 +151,7 @@ class Themes extends OnlineApp {
             logger.error(`no themes: ${e.message}`);
         }
         if (this._themes.length && !this._themes.some((t) => t.id === this._settings.theme)) this._settings.theme = this._themes[0].id;
+        this._index = Math.max(0, this._themes.findIndex((t) => t.id === this._settings.theme));
     }
 
     _startCluster() {
@@ -176,12 +180,17 @@ class Themes extends OnlineApp {
         theme.loadAsync()
             .then(() => {
                 if (theme !== this._loading || this._stopping) return;
-                this._loading = null;
                 theme.levelsOn(this._settings.glow);
-                theme.on('renderer', (s) => { if (theme === this._theme) { this._renderer = s; this._render(); } });
+                theme.on('renderer', (s) => { if (theme === this._theme) { this._renderer = s; if (s === 'ready') this._loadError = ''; this._render(); } });
+                theme.on('failure', (why) => {
+                    if (theme !== this._theme) return;
+                    this._loadError = why;
+                    this._render(true);
+                });
                 theme.on('target', (state) => { if (theme === this._theme) { this._target = state; this._render(); } });
                 this._theme = theme;
                 theme.start();
+                this._loading = null;
                 freeMemory();
                 logger.info(`theme ${id} on cluster-render after ${Date.now() - t0} ms, ${memory()}`);
                 this._applyGate();
@@ -200,22 +209,21 @@ class Themes extends OnlineApp {
 
     /* Another theme: the old one's layers go, the new one's come (shown by the next gate). */
     _pickTheme(id) {
-        if (id === this._settings.theme && this._theme) return;
+        if (id === this._settings.theme && !this._loadError && (this._theme || this._loading)) return;
         this._settings.theme = id;
-        writeSettings(this._settings);
         logger.info(`theme ${id} picked`);
         if (this._theme) this._theme.stop();
         this._theme = null;
         this._renderer = 'connecting';
         this._target = '';
-        this._startTheme();
+        if (this._car) this._startTheme();
         this._applyGate();
         this._render(true);
     }
 
     /* The one place that decides whether the theme is on the cluster. */
     _shouldShow() {
-        return !!(this._theme && this._settings.enabled && this._car && this._car.fresh('speedKmh'));
+        return !!(this._theme && !this._loadError && this._settings.enabled && this._car && this._car.fresh('speedKmh'));
     }
 
     _applyGate() {
@@ -258,6 +266,40 @@ class Themes extends OnlineApp {
 
     /* ---- the page ---- */
 
+    _galleryState() {
+        let status = 'waiting';
+        if (this._loadError) status = 'failed';
+        else if (!this._settings.enabled) status = 'stock';
+        else if (this._loading) status = 'loading';
+        else if (this._renderer === 'ready' && this._shouldShow() && this._target === 'shown') status = 'live';
+        return { themes:this._themes, index:this._index, active:this._settings.theme, status,
+            enabled:this._settings.enabled, glow:this._settings.glow };
+    }
+
+    _action(action, step) {
+        if (this._stopping) return;
+        if (action === 'browse') {
+            if (!this._themes.length) return;
+            this._index = wrap(this._index + step, this._themes.length);
+            this._render(true, step);
+            return;
+        }
+        if (action === 'apply') {
+            const t = this._themes[this._index];
+            if (!t) return;
+            this._settings.enabled = true;
+            this._pickTheme(t.id);
+        } else if (action === 'toggle') {
+            this._settings.enabled = !this._settings.enabled;
+        } else if (action === 'glow') {
+            this._settings.glow = !this._settings.glow;
+            if (this._theme) this._theme.levelsOn(this._settings.glow);
+        } else return;
+        writeSettings(this._settings);
+        this._applyGate();
+        this._render(true);
+    }
+
     _setupHmi() {
         if (!this.rhmiApplication) {
             return this.initialized();     // started in the background: no page this time
@@ -270,39 +312,40 @@ class Themes extends OnlineApp {
             this._components[name] = rhmi.getByName(name);
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
-        this._bind(C.toggle, () => {
-            this._settings.enabled = !this._settings.enabled;
-            writeSettings(this._settings);
-            logger.info(`theme turned ${this._settings.enabled ? 'on' : 'off'}`);
-            this._applyGate();
-            this._render(true);
-        });
-        this._bind(C.glow, () => {
-            this._settings.glow = !this._settings.glow;
-            writeSettings(this._settings);
-            logger.info(`glow turned ${this._settings.glow ? 'on' : 'off'}`);
-            if (this._theme) this._theme.levelsOn(this._settings.glow);
-            this._render(true);
-        });
-        this._themes.forEach((t) => {
-            const name = `themesPick_${t.id}`;
-            this._components[name] = rhmi.getByName(name);
-            if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
-            this._bind(name, () => this._pickTheme(t.id));
-        });
+        this._bind('previous', () => this._action('browse', -1));
+        this._bind('next', () => this._action('browse', 1));
+        ['apply', 'toggle', 'glow'].forEach((action) => this._bind(action, () => this._action(action)));
+        if (this._assets && this._themes.length) {
+            if (this._components[C.preview]) this._preview = new NativePreview(rhmi,this._components[C.preview],this._assets,logger);
+            this._gallery = new Gallery(this._assets,logger,() => this._galleryState(),
+                (action,step) => this._action(action,step), () => this._render(true));
+        }
         rhmi.on('userEvent', (ev) => {
-            const entry = ev && ev.eventType === 'ACTION' && this._actionById[Number(ev.sourceId)];
-            if (entry) this._press(entry.name, entry.handler);
+            const entry = ev && this._actionById[Number(ev.sourceId)];
+            if (!entry) return;
+            if (ev.eventType === 'ACTION') this._press(entry.name, entry.handler);
+            if (ev.eventType === 'FOCUS' && isTrue((ev.parameterMap || {})[0])) entry.focus();
         });
-        rhmi.on('restoreHmi', () => this._render(true));
+        rhmi.on('restoreHmi', () => {
+            this._pagePushed = false;
+            if (this._preview) this._preview.id = null;
+            this._pushPage().then(() => this._render(true));
+        });
         rhmi.on('applicationStackChanged', (stack) => {
             if (!stack || typeof stack !== 'object' || !Object.keys(stack).length) return;
             this._setVisible(Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP'));
         });
         this._main.on('visible', (ev) => {
             clearTimeout(this._hideTimer);
-            if (isTrue(ev && ev.visible)) this._setVisible(true);
-            else this._hideTimer = setTimeout(() => this._setVisible(false), HIDE_SETTLE_MS);
+            this._pageVisible = isTrue(ev && ev.visible);
+            if (this._pageVisible) {
+                this._setVisible(true);
+                if (this._gallery) { this._gallery.open(); this._gallery.show(true); }
+                this._render(true);
+            } else {
+                if (this._gallery) this._gallery.show(false);
+                this._hideTimer = setTimeout(() => this._setVisible(false), HIDE_SETTLE_MS);
+            }
         });
 
         const foreground = this._startedForeground();
@@ -366,6 +409,7 @@ class Themes extends OnlineApp {
         this._visible = visible;
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
+        if (this._gallery) this._gallery.show(visible && this._pageVisible);
         if (visible) this._render(true);
         this._reportVisible();
     }
@@ -383,6 +427,7 @@ class Themes extends OnlineApp {
 
     _open(uuid) {
         if (this._stopping || !this.rhmiApplication || !uuid) return Promise.resolve();
+        this._index = Math.max(0,this._themes.findIndex((t)=>t.id === this._settings.theme));
         this._setVisible(true);
         return this._pushPage()
             .then(() => {
@@ -392,18 +437,22 @@ class Themes extends OnlineApp {
             .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`));
     }
 
-    _bind(name, handler) {
-        const comp = this._components[name];
+    _bind(action, handler) {
+        const name = C[action], comp = this._components[name];
+        const focus = () => { if (this._gallery) this._gallery.proxyFocus(action); };
         if (!comp) return;
         try {
-            this._actionById[Number(comp.getId())] = { name, handler };
+            this._actionById[Number(comp.getId())] = { name, handler, focus };
         } catch (e) { /* no id: the component's own events only */ }
+        comp.on('focus', (ev) => { if (isTrue(ev && ev.value)) focus(); });
         comp.on('action', () => this._press(name, handler));
     }
 
     _press(name, handler) {
+        if (!this._visible || (this._gallery && this._gallery.shown && (this._gallery.controller || this._gallery.covered))) return;
         const now = Date.now();
-        if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) return;
+        const delay = name === C.previous || name === C.next ? 115 : PRESS_DEDUPE_MS;
+        if (now - (this._lastPress[name] || 0) < delay) return;
         this._lastPress[name] = now;
         logger.info(`pressed ${name}`);
         try {
@@ -414,17 +463,27 @@ class Themes extends OnlineApp {
     }
 
     /* Writes the page; only what changed unless forced (the HMI restarted, the page opened). */
-    _render(force) {
+    _render(force,step) {
         if (!this._main) return;
         const status = this._status();
         if (!force && status === this._statusText) return;
         this._statusText = status;
+        if (step && this._gallery && this._gallery.shown) {
+            this._gallery.paint(step);
+            return;
+        }
         this._write(C.status, 'Text', status);
         this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
         this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn glow off' : 'Turn glow on');
-        const picked = this._themes.find((t) => t.id === this._settings.theme);
-        this._write(C.theme, 'Text', `Theme: ${picked ? picked.name : this._settings.theme}`);
-        this._themes.forEach((t) => this._write(`themesPick_${t.id}`, BUTTON_CELL, `${t.name}${t.id === this._settings.theme ? ' (selected)' : ''}`));
+        const t = this._themes[this._index], n = this._themes.length;
+        if (!t) return;
+        const active = t.id === this._settings.theme && this._settings.enabled && !this._loadError;
+        this._write(C.theme, 'Text', (this._index + 1) + ' / ' + n + '     ' + t.name);
+        this._write(C.apply, BUTTON_CELL, (active ? 'Selected: ' : 'Apply: ') + t.name);
+        this._write(C.previous, BUTTON_CELL, '<   ' + this._themes[wrap(this._index-1,n)].name);
+        this._write(C.next, BUTTON_CELL, '>   ' + this._themes[wrap(this._index+1,n)].name);
+        if (this._gallery && this._gallery.shown) this._gallery.paint(step);
+        else if (this._visible && this._preview) this._preview.show(t.id);
     }
 
     _write(name, cell, text) {
@@ -441,7 +500,9 @@ class Themes extends OnlineApp {
         if (this._loading) this._loading.stop();
         if (this._theme) this._theme.stop();
         if (this._car) this._car.stop();
+        if (this._gallery) this._gallery.close();
         this._stopping = Promise.resolve()
+            .then(() => this._preview && this._preview.close())
             .then(() => this.destroyBundles().catch((err) => logger.info(`destroyBundles: ${err && err.message}`)))
             .then(() => process.exit(0));
         return this._stopping;

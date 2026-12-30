@@ -2,15 +2,11 @@
   "SID_TEMP_EMPTY": "",
   "SID_THEMES_TITLE": "Cluster Themes",
   "SID_THEMES_CLUSTER_THEMES": "Cluster Themes",
-  "SID_THEMES_STARTING": "Starting",
+  "SID_THEMES_THEME": "Theme",
+  "SID_THEMES_APPLY_THEME": "Apply theme",
+  "SID_THEMES_PREVIOUS_THEME": "Previous theme",
+  "SID_THEMES_NEXT_THEME": "Next theme",
   "SID_THEMES_TURN_THEME_OFF": "Turn theme off",
   "SID_THEMES_TURN_GLOW_OFF": "Turn glow off",
-  "SID_THEMES_THEME": "Theme",
-  "SID_THEMES_CHRISTMAS_WOOD": "Christmas Wood",
-  "SID_THEMES_CLASSIC_BLUE": "Classic Blue",
-  "SID_THEMES_GLACIER": "Glacier",
-  "SID_THEMES_MINECRAFT": "Minecraft",
-  "SID_THEMES_STEALTH": "Stealth",
-  "SID_THEMES_SUNSET_DRIVE": "Sunset Drive",
-  "SID_THEMES_TRACK_TRI_STRIPE": "Track Tri-Stripe"
+  "SID_THEMES_STARTING": "Starting"
 }

@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "sharp": "0.34.5"
+  }
+}

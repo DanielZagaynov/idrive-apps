@@ -13,7 +13,7 @@
  * The fields are therefore also read once a second (POLL_MS): a value is
  * fresh while a read or a notification came within STALE_MS. Where a field
  * has no getter (every read fails), its notifications alone count, and a
- * value seen once stays fresh while its interface is there.
+ * value seen once stays fresh for gear. Speed and rpm always expire.
  *
  * The gear fields have no getter on the car (iDrive 7 interface database):
  * package/manifest.json asks for them with "s", notifications only.
@@ -51,7 +51,7 @@ function selectionOf(x) {
 
 function scaled(kind, raw) {
     const c = SCALE[kind];
-    if (typeof raw !== 'number' || raw === c.invalid) return null;
+    if (typeof raw !== 'number' || raw < 0 || raw >= c.invalid) return null;
     return raw * c.factor + c.offset;
 }
 
@@ -135,11 +135,12 @@ class Car extends EventEmitter {
         return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, fuelL: v.fuelL, rangeKm: v.rangeKm, oilC: v.oilC, coolantC: v.coolantC };
     }
 
-    /* Came within STALE_MS; or, for a field no read ever answered, came at all. */
+    /* Speed and RPM time out even on a notification-only interface.
+     * A gear selection can remain constant without any further events. */
     fresh(key, now) {
         const t = this.at[key];
         if (t === undefined) return false;
-        if (!this.readable[key]) return true;
+        if (key !== 'speedKmh' && key !== 'rpm' && !this.readable[key]) return true;
         return (now === undefined ? Date.now() : now) - t <= STALE_MS;
     }
 

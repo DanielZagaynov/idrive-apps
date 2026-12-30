@@ -12,13 +12,16 @@
  *                           itself, marked plateIsRender: tools/check.js fails then)
  *   <theme>/needle.png      the needle, pointing right from its pivot
  *   <theme>/hub_speed.png, hub_rpm.png   the artwork's hub caps, cut from the plate
- *   <theme>/glyphs.json     each readout's characters at its exact size, with a shadow
+ *   <theme>/glyphs.json[.gz]  readout characters at the target size, with a shadow
+ *   <theme>/{native,preview}.png  sample cluster previews for the HMI
+ *   gallery.json            pre-rendered type for the centre screen
  *   <theme>/theme.json      what src/cluster.js needs of the theme
  *   themes.json, fonts/OFL-Barlow.txt
  *   rhmiData/.../images/themes_icon.png   the tile: a corner of the first theme's render
  *
  *   node tools/build_assets.js [--fonts <idrive7-apps>/kit/runtime/fonts] [--ffmpeg <path>]
  *
+ * Run npm ci --prefix tools on a current Node installation first.
  * Needs ffmpeg (images in) and idrive7-apps' baked Barlow atlas
  * (kit/runtime/fonts/gear_barlow.json, OFL), by default from a checkout
  * next to this repository.
@@ -28,6 +31,8 @@ const path = require('path');
 const cp = require('child_process');
 const zlib = require('zlib');
 const { decode } = require('../src/png.js');
+const sharp = require('sharp');
+const { instruments } = require('./instruments.js');
 const { encode } = require('./pngenc.js');
 
 const APP = path.join(__dirname, '..');
@@ -70,6 +75,7 @@ function rgbOf(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16 & 25
 /* ---- the needle: a tapered red bar from its pivot to the right, lit from above ---- */
 function needle(def) {
     const pad = 12, L = def.length, W = L + pad + 4, H = 24, cy = H / 2, SS = 4;
+    const spine = def.spine && rgbOf(def.spine);
     const base = rgbOf(def.color), hi = base.map((c) => Math.min(255, Math.round(c + (255 - c) * 0.35))), lo = base.map((c) => Math.round(c * 0.62));
     const img = Buffer.alloc(W * H * 4);
     const half = (x) => { const t = Math.max(0, Math.min(1, (x - pad) / L)); return (def.base / 2) * (1 - t) + (def.tip / 2) * t; };
@@ -91,7 +97,10 @@ function needle(def) {
         const v = shade / cover, e = edge / cover, o = (y * W + x) * 4;
         for (let j = 0; j < 3; j++) {
             const lit = v < 0 ? base[j] + (hi[j] - base[j]) * Math.min(1, -v * 1.4) : base[j] + (lo[j] - base[j]) * Math.min(1, v);
-            img[o + j] = Math.round(lit * (1 - e * 0.45));
+            // A slim luminous inlay separates the pointer from gold dial markings.
+            const inlay = spine && x > pad && x < pad + L - 14 ? Math.max(0, 1 - Math.abs(v) * 2.6) : 0;
+            const shade = inlay ? lit + (spine[j] - lit) * inlay : lit;
+            img[o + j] = Math.round(shade * (1 - e * 0.45));
         }
         img[o + 3] = Math.round(255 * cover / (SS * SS));
     }
@@ -325,6 +334,31 @@ function shrinkBake(img, n) {
 
 function bakeGauge(plate, f, dir, name) {
     const img = shrinkBake(decode(fs.readFileSync(path.join(APP, f.bake))), f.supersample || 1), W = img.width, H = img.height / 3, px = (k, x, y) => ((k * H + y) * W + x) * 4;
+    // Reuse the owner's gauge geometry and thresholds. Preserve the red
+    // reserve and blue/cold markers while anodising the wood to match.
+    if (f.tint) {
+        const color = rgbOf(f.tint);
+        for (let i = 0; i < 2 * W * H * 4; i += 4) {
+            const r = img.data[i], g = img.data[i+1], b = img.data[i+2];
+            if (!img.data[i+3] || (i < W*H*4 && (b > r || (r > 130 && g < r * .23)))) continue;
+            let v = Math.min(1, r / 217), mix = Math.max(0, (b - 100) / 155);
+            if (i >= W*H*4 && f.finish !== 'grain') {
+                const x = (i/4) % W, y = Math.floor(i/4/W) - H;
+                const pct = img.data[i + W*H*4];
+                const rim = Math.max(0, (r + g - 350) / 160);
+                mix = rim * .8;
+                v = .41 + pct * .004 + rim * .45;
+                if (f.finish === 'pixel') {
+                    const a = Math.floor(x / 8), b = Math.floor(y / 8);
+                    v = .45 + ((a*31 + b*23 + a*b*7) % 13) * .034 + rim * .35;
+                    if (x%8===0 || y%8===0) v *= .56;
+                    else if(y%8===1) v += .13;
+                }
+                v = Math.min(1, v);
+            }
+            for (let j = 0; j < 3; j++) img.data[i+j] = Math.round((color[j] * (1 - mix) + 255 * mix) * v);
+        }
+    }
     let x0 = W, y0 = H, x1 = -1, y1 = -1;
     /* frames (the temperature gauge's pointer and words): pictures pasted over
      * the fill; the gauge's layer covers them too */
@@ -339,7 +373,7 @@ function bakeGauge(plate, f, dir, name) {
             if (cx < 0 || cy < 0 || cx >= plate.width || cy >= plate.height) continue;
             const d = (cy * plate.width + cx) * 4;
             if (fills) {   // dark where it is empty, as in the design, as soft as the fill's own edge (the right side fades)
-                const ab0 = plate.data[d + 3] / 255, ao0 = fills + ab0 * (1 - fills), dk = [18, 11, 7];
+                const ab0 = plate.data[d + 3] / 255, ao0 = fills + ab0 * (1 - fills), dk = f.tint ? [9, 14, 20] : [18, 11, 7];
                 for (let k = 0; k < 3; k++) plate.data[d + k] = Math.round((dk[k] * fills + plate.data[d + k] * ab0 * (1 - fills)) / ao0);
                 plate.data[d + 3] = Math.round(ao0 * 255);
             }
@@ -358,7 +392,7 @@ function bakeGauge(plate, f, dir, name) {
     writePng(path.join(dir, `${name}_fill.png`), { width: w, height: h, data: fill });
     writePng(path.join(dir, `${name}_vals.png`), { width: w, height: h, data: vals });
     const out = Object.assign({}, f, { fill: `${name}_fill.png`, vals: `${name}_vals.png`, x: f.x + x0, y: f.y + y0 });
-    ['note', 'bake', 'supersample', 'framesMeta'].forEach((k) => delete out[k]);
+    ['note', 'bake', 'supersample', 'framesMeta', 'tint', 'finish'].forEach((k) => delete out[k]);
     if (meta) {
         fs.copyFileSync(path.join(APP, f.frames), path.join(dir, `${name}_frames.png`));
         const at = (r) => ({ x: r.x - x0, y: r.y - y0, w: r.w, h: r.h, ay: r.ay });   // in the layer
@@ -375,53 +409,77 @@ function writePng(file, img) {
     fs.writeFileSync(file, encode(img.width, img.height, img.data));
 }
 
-function buildTheme(src, atlas) {
+async function buildTheme(src, atlas) {
     const t = JSON.parse(fs.readFileSync(src, 'utf8'));
     const dir = path.join(OUT, t.id);
     fs.mkdirSync(dir, { recursive: true });
-    const plateSrc = t.plate && fs.existsSync(path.join(APP, t.plate)) ? t.plate : t.render;
-    const plateIsRender = plateSrc === t.render;
-    ffmpeg(['-i', path.join(APP, plateSrc), '-vf', 'scale=1920:720:flags=lanczos', '-pix_fmt', 'rgba', '-frames:v', '1', path.join(dir, 'plate.png')]);
-    const plate = decode(fs.readFileSync(path.join(dir, 'plate.png')));
+    const plateSrc = t.plate || t.layout || t.render;
+    const plateIsRender = !!t.render && plateSrc === t.render;
+    let plate;
+    if (t.id === 'christmas') {
+        ffmpeg(['-i', path.join(APP, plateSrc), '-vf', 'scale=1920:720:flags=lanczos', '-pix_fmt', 'rgba', '-frames:v', '1', path.join(dir, 'plate.png')]);
+        plate = decode(fs.readFileSync(path.join(dir, 'plate.png')));
+        fs.unlinkSync(path.join(dir, 'plate.png'));
+    } else plate = await instruments(t);
     const n = needle(t.needle);
-    writePng(path.join(dir, 'needle.png'), n);
-    writePng(path.join(dir, 'hub_speed.png'), hub(plate, t.speed.pivot[0], t.speed.pivot[1], t.hubRadius));
-    writePng(path.join(dir, 'hub_rpm.png'), hub(plate, t.rpm.pivot[0], t.rpm.pivot[1], t.hubRadius));
+    if (t.hubRadius) writePng(path.join(dir, 'needle.png'), n);
+    for (const g of ['speed','rpm']) {
+        if (!t[g].digital) writePng(path.join(dir, 'hub_' + g + '.png'), hub(plate, ...t[g].pivot, t.hubRadius));
+    }
     seeThrough(plate, t);
     const fuel = t.fuel ? bakeGauge(plate, t.fuel, dir, 'fuel') : undefined;
     const temp = t.temp ? bakeGauge(plate, t.temp, dir, 'temp') : undefined;
-    fs.unlinkSync(path.join(dir, 'plate.png'));
     const plates = splitPlate(plate, Math.round((t.speed.pivot[0] + t.rpm.pivot[0]) / 2));
-    plates.forEach((p) => writePng(path.join(dir, p.file), p.img));
+    for (const p of plates) {
+        if (t.id === 'christmas') writePng(path.join(dir,p.file),p.img);
+        else {
+            const {width,height,data}=p.img;
+            await sharp(data,{raw:{width,height,channels:4}})
+                .png({palette:true,colours:256,dither:.21,effort:5,compressionLevel:9})
+                .toFile(path.join(dir,p.file));
+        }
+    }
     const fonts = {};
     Object.keys(t.readouts).forEach((k) => { fonts[k] = font(atlas, t.readouts[k], CHARS[k]); });
-    fs.writeFileSync(path.join(dir, 'glyphs.json'), JSON.stringify(fonts));
+    // Compress the readout alpha maps on disk. No extra dependency on the head unit.
+    const glyphFile = t.id === 'christmas' ? 'glyphs.json' : 'glyphs.json.gz';
+    const glyphData = JSON.stringify(fonts);
+    fs.writeFileSync(path.join(dir, glyphFile), t.id === 'christmas' ? glyphData : zlib.gzipSync(glyphData,{level:9}));
     const runtime = {
-        id: t.id, name: t.name, plateIsRender, plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
+        id: t.id, name: t.name, plateIsRender, ...(t.id !== 'christmas' ? {glyphFile} : {}), plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
         speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level, fuel, temp,
         needle: Object.assign({}, t.needle, { pivotX: n.pivotX, pivotY: n.pivotY })
     };
-    fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(runtime, null, 2) + '\n');
+    const json = JSON.stringify(runtime, null, 2);
+    const compact = json.replace(/\[\s+([-\d.]+),\s+([-\d.]+),\s+([-\d.]+)\s+\]/g,'[$1, $2, $3]');
+    fs.writeFileSync(path.join(dir, 'theme.json'), (t.id === 'christmas' ? json : compact) + '\n');
     return { t, plateSrc, plateIsRender };
 }
 
-function main() {
+async function main() {
     const atlas = loadAtlas();
     const srcs = fs.readdirSync(path.join(APP, 'themes')).filter((f) => f.endsWith('.json')).sort();
-    const built = srcs.map((f) => buildTheme(path.join(APP, 'themes', f), atlas));
-    fs.writeFileSync(path.join(OUT, 'themes.json'), JSON.stringify({ themes: built.map((b) => ({ id: b.t.id, name: b.t.name })) }, null, 2) + '\n');
+    const order = ['christmas','tide','apex','orbit','minecraft','monza','clockwork','touring','arcade','classic','ember','air','glacier','heritage','track','stealth','sunset'];
+    const built = [];
+    for (const f of srcs.sort((a,b)=>order.indexOf(a.slice(0,-5))-order.indexOf(b.slice(0,-5)))) {
+        const item = await buildTheme(path.join(APP,'themes',f),atlas);
+        built.push(item);
+        console.log('Built ' + item.t.id);
+    }
+    const themes = built.map(({t}) => ({id:t.id,name:t.name,accent:t.accent || '#ffba50'}));
+    fs.writeFileSync(path.join(OUT,'themes.json'),JSON.stringify({themes},null,2)+'\n');
     fs.mkdirSync(path.join(OUT, 'fonts'), { recursive: true });
     fs.copyFileSync(path.join(FONTS, 'OFL-Barlow.txt'), path.join(OUT, 'fonts', 'OFL-Barlow.txt'));
     fs.mkdirSync(path.dirname(ICON), { recursive: true });
-    const first = built[0].t;      // its "icon" (a square picture), else a corner of its render
+    await require('./preview.js').previews();
+    await require('./gallery_preview.js').gallery();
+    const first = built.find(({t})=>t.id==='christmas').t;      // its "icon" (a square picture), else a corner of its render
     ffmpeg(['-i', path.join(APP, first.icon || first.render), '-vf', first.icon ? 'scale=140:140:flags=lanczos' : 'scale=1920:720:flags=lanczos,crop=420:420:40:110,scale=140:140:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', ICON]);
     built.forEach((b) => console.log(`${b.t.id}: plate from ${b.plateSrc}${b.plateIsRender ? '  (NOT a clean plate: the render, with its painted needles and numbers)' : ''}`));
     console.log(`wrote ${path.relative(APP, OUT)} and the tile icon`);
 }
 
-try {
-    main();
-} catch (e) {
-    console.error(`build_assets: ${e.message}`);
+main().catch((e) => {
+    console.error(e.stack);
     process.exitCode = 1;
-}
+});

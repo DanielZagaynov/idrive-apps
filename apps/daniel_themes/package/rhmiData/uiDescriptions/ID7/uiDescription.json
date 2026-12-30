@@ -111,9 +111,26 @@
             }
           ]
         },
-        "30": {
+        "24": {
+          "type": "label",
+          "name": "themesPreview",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {}
+          ]
+        },
+        "25": {
           "type": "button",
-          "name": "themesPick_christmas",
+          "name": "themesApply",
           "properties": {
             "Visible": {
               "value": 1,
@@ -127,15 +144,15 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_THEMES_CHRISTMAS_WOOD",
+                "value": "SID_THEMES_APPLY_THEME",
                 "type": "StringId"
               }
             }
           ]
         },
-        "31": {
+        "26": {
           "type": "button",
-          "name": "themesPick_classic",
+          "name": "themesPrevious",
           "properties": {
             "Visible": {
               "value": 1,
@@ -149,15 +166,15 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_THEMES_CLASSIC_BLUE",
+                "value": "SID_THEMES_PREVIOUS_THEME",
                 "type": "StringId"
               }
             }
           ]
         },
-        "32": {
+        "27": {
           "type": "button",
-          "name": "themesPick_glacier",
+          "name": "themesNext",
           "properties": {
             "Visible": {
               "value": 1,
@@ -171,95 +188,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_THEMES_GLACIER",
-                "type": "StringId"
-              }
-            }
-          ]
-        },
-        "33": {
-          "type": "button",
-          "name": "themesPick_minecraft",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "SID_THEMES_MINECRAFT",
-                "type": "StringId"
-              }
-            }
-          ]
-        },
-        "34": {
-          "type": "button",
-          "name": "themesPick_stealth",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "SID_THEMES_STEALTH",
-                "type": "StringId"
-              }
-            }
-          ]
-        },
-        "35": {
-          "type": "button",
-          "name": "themesPick_sunset",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "SID_THEMES_SUNSET_DRIVE",
-                "type": "StringId"
-              }
-            }
-          ]
-        },
-        "36": {
-          "type": "button",
-          "name": "themesPick_track",
-          "properties": {
-            "Visible": {
-              "value": 1,
-              "type": "UInt"
-            },
-            "Focusable": {
-              "value": 3,
-              "type": "UInt"
-            }
-          },
-          "rows": [
-            {
-              "Text": {
-                "value": "SID_THEMES_TRACK_TRI_STRIPE",
+                "value": "SID_THEMES_NEXT_THEME",
                 "type": "StringId"
               }
             }
