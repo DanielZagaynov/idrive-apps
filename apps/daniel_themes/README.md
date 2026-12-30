@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.5.2 keeps the existing selection and settings,
+this directory. Version 0.5.3 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -52,30 +52,34 @@ The channel follows the artwork on each side. The printed ticks and
 numbers remain visible above the colour. Round, angular and straight
 instruments have their own paths. On digital scales a short moving
 pointer follows the track instead of sweeping across the readouts.
-The parked menu can open over a live tachometer.
+The tachometer continues updating while a menu is open.
 
 ### Right-side theme list
 
-With a theme enabled and the gallery open in Park at zero speed, browsing
-from the centre display also opens a five-row list on the right of the
-cluster. The orange row is the preview. A check marks the applied theme.
-Press to apply. The list closes after nine seconds of inactivity, on
-leaving Park, losing speed data or leaving the page.
+Enable **Wheel menu** at the bottom right of the gallery while parked.
+It starts off and stays where you set it across restarts. Wait for
+**Wheel menu ready**. You can then leave the app and use another centre
+screen. Press the three-line list button on the steering wheel to open
+or cancel, roll to highlight a theme and press the roller to apply it.
+Rolling on its own also opens the selector.
 
-Turn on **Wheel menu** at the bottom right of the gallery to use the
-steering wheel while parked. This switch starts off and stays where you
-set it across restarts. Wait for **Wheel menu ready**. You can then leave
-the app and use another centre screen. Press the three-line list button
-on the right of the wheel to open or cancel the list. Roll to highlight a
-theme and push the roller to apply it. Rolling by itself opens the list.
-The centre display stays on your other app.
+- In Park at zero speed, the right side shows five previews. The orange
+  row follows the cursor. A check marks the applied theme. Browsing the
+  centre display also opens this list. It closes after nine seconds idle.
+- In Drive, including S and M, the wheel shows one name and its position
+  in the collection below the tachometer. A check marks the current theme.
+  Turning the roller leaves the centre screen alone. The strip closes
+  after 4.5 seconds of inactivity. A timeout or a second list press
+  discards the highlighted choice. The full image list stays in Park.
+- Changing between Park and Drive dismisses any open selection. Reverse,
+  Neutral, unknown position, inconsistent Park and speed, stale speed,
+  a renderer interruption or turning the switch off release the buttons.
 
-Switch **Wheel menu** off for BMW media controls. The renderer reserves
-the list button, roller steps and roller press together while the switch
-is on, a theme is active, the car reports Park and speed is fresh and
-zero. It releases them if these conditions change, the renderer loses its
-connection or the app stops. The setting stays on for the next time you
-park. Volume, phone, skip and voice stay with BMW.
+The renderer reserves the list button, roller steps and roller press
+together while the switch is on and the theme and signals are available.
+Switch **Wheel menu** off for BMW media controls. Volume, phone, skip
+and voice stay with BMW. Check the controls and gauge placement while
+parked. Factory artwork can appear briefly as one theme replaces another.
 
 Tap the wheel status near the top right of the gallery for help. For the
 wheel shortcut the [iDrive7-apps Store source](https://github.com/cauliflowermossgrape/idrive7-apps/blob/main/mgu-repo.json)
@@ -227,7 +231,9 @@ node tools/build.js --mgu-store ../../../mgu-store-ref
   draw commands to produce previews and `sim-out/collection.jpg`.
   Run `node tools/build_modes.js` after rebuilding both previews. It stores
   only the differences for Needle only and Fill only in each `modes.bin`.
-  A full asset build runs all three steps.
+  A full asset build runs all three steps. The same build runs
+  `tools/build_picker.js` to make the parked list and `wheel.png` with
+  the compact rows. Regenerate them after changing the theme catalogue.
 - `tools/rail_profiles.js` holds the measured channel outlines and colours.
   `tools/build_bars.js` combines these with the needle calibration and
   printed ticks into `bar_speed.bin` and `bar_rpm.bin`. Rebuild both after

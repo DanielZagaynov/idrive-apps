@@ -80,8 +80,22 @@ function checkTheme(th) {
         }
         assert(drivePixels.equals(gear.img), 'Returning to drive left old pixels');
         assert.strictEqual(ct.readouts.range.text, '261');
-        assert(!ct.showPicker(cat, 0, th.id), 'picker visible while driving');
+        assert(!ct.showPicker(cat, 0, th.id), 'Park list visible while driving');
+        assert(ct.showDrivePicker(cat, 0, th.id));
+        const row=ct.cr.layers[ct.pickerRef-1];
+        assert(row.y+row.h <= 652 && row.x >= 1100 && row.x+row.w < t.temp.x);
+        for(const k of Object.keys(ct.readouts)) {
+            const b=ct.readouts[k].def.box;
+            assert(b[0]+b[2]<=row.x || b[0]>=row.x+row.w || b[1]+b[3]<=row.y || b[1]>=row.y+row.h, 'row overlaps '+k);
+        }
+        const bar = ct.bars.rpm;
+        for(const i of bar.index) {
+            const x=i%bar.width+t.plates[1].x, y=(i/bar.width|0)+t.plates[1].y;
+            assert(x<row.x || x>=row.x+row.w || y<row.y || y>=row.y+row.h, 'row overlaps tachometer');
+        }
+        ct.closePicker();
         ct.update({stage:'P',speedKmh:0, rpm:780});
+        assert(!ct.showDrivePicker(cat, 0, th.id));
         const normalCount = Object.keys(ct.refs).length;
         assert(ct.showPicker(cat, cat.indexOf(th), th.id));
         const menu = ct.pickerRef;

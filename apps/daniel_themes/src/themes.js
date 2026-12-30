@@ -25,7 +25,7 @@ const { ClusterTheme, findAssets } = require('./cluster.js');
 const { LABELS, savedMode, nextMode } = require('./gauges.js');
 const { Gallery, NativePreview, wrap } = require('./gallery.js');
 const { Car } = require('./car.js');
-const { Wheel, warm, warmList, cool } = require('./picker.js');
+const { Wheel, layout, warm, warmList, cool } = require('./picker.js');
 
 const logger = logging.getSDKLogger();
 
@@ -130,6 +130,7 @@ class Themes extends OnlineApp {
         this._wheel = new Wheel();
         this._pickerUntil = 0;
         this._pickerOrigin = null;
+        this._driveIndex = null;
         this._visible = false;
         this._pagePushed = false;          // the HMI has the page's rows
         this._pageReady = false;
@@ -300,15 +301,15 @@ class Themes extends OnlineApp {
         const route = wanted && gallery;
         this._wheel.tick(route ? gallery.gpu : null, now);
         if (!this._visible) {
-            if (this._wheel.active && !this._listCached) {
+            if (this._wheel.active && layout(this._theme.data) === 'park' && !this._listCached) {
                 this._listCached = true;
                 warmList(this._assets,this._themes,e => { if (e) logger.warn('List cache: ' + e.message); });
-            } else if (!wanted && this._listCached) {
+            } else if ((!wanted || layout(this._theme.data) !== 'park') && this._listCached) {
                 this._listCached = false;
                 cool();
             }
         }
-        if (held && !this._wheel.active && this._pickerOrigin !== null) this._dismissPicker(true);
+        if (held && !this._wheel.active && (this._pickerOrigin !== null || this._driveIndex !== null)) this._dismissPicker(true);
         const status = this._wheelStatus();
         if (this._lastWheelStatus !== status) {
             this._lastWheelStatus = status;
@@ -321,10 +322,11 @@ class Themes extends OnlineApp {
 
     _canPick() {
         const t = this._theme, g = this._gallery;
-        return !!(((this._visible && this._pageVisible) || this._settings.wheelMenu) &&
+        const mode = t && layout(t.data);
+        return !!(mode && ((mode === 'park' && this._visible && this._pageVisible) || this._settings.wheelMenu) &&
             !this._stopping && this._shouldShow() &&
             t.shown && !t.blocked && !t.noPicker && this._target === 'shown' && this._renderer === 'ready' &&
-            !(g && g.shown && g.covered) && t.data.stage === 'P' && t.data.speedKmh === 0);
+            !(g && g.shown && g.covered));
     }
 
     _wheelStatus() {
@@ -333,7 +335,7 @@ class Themes extends OnlineApp {
         if (!this._settings.enabled) return 'wheelOff';
         if (!t || !t.data || !this._car || !this._car.fresh('speedKmh')) return 'wheelWait';
         if (t.data.stage === undefined) return 'wheelGear';
-        if (t.data.stage !== 'P' || t.data.speedKmh !== 0) return 'wheelPark';
+        if (!layout(t.data)) return 'wheelPosition';
         if (t.noPicker) return 'wheelList';
         const info = g && g.gpu && g.gpu.ready && g.gpu.info;
         if (!info || (!info.wheelRenderer && !info.wheel)) return 'wheelRenderer';
@@ -345,7 +347,7 @@ class Themes extends OnlineApp {
     }
 
     _showPicker() {
-        if (!this._canPick()) return;
+        if (!this._canPick() || layout(this._theme.data) !== 'park') return;
         try {
             if (this._theme.showPicker(this._themes, this._index, this._settings.theme)) {
                 this._pickerUntil = Date.now() + 9000;
@@ -356,8 +358,33 @@ class Themes extends OnlineApp {
         this._leavePicker();
     }
 
+    // A Drive selection is local to the wheel. It never scrolls the centre
+    // display, takes over another app or commits a theme on a detent.
+    _driveInput(event) {
+        if (!this._themes.length) return;
+        const open = this._driveIndex !== null;
+        if (event === 'menu' && open) { this._dismissPicker(true); return; }
+        if (event === 'press') {
+            if (!open) return;
+            this._index = this._driveIndex;
+            this._action('apply');
+            return;
+        }
+        if (!open) this._driveIndex = Math.max(0, this._themes.findIndex(t => t.id === this._settings.theme));
+        if (typeof event === 'number') this._driveIndex = wrap(this._driveIndex + event, this._themes.length);
+        try {
+            if (this._theme.showDrivePicker(this._themes, this._driveIndex, this._settings.theme)) {
+                this._pickerUntil = Date.now() + 4500;
+                return;
+            }
+        } catch (err) { logger.warn('Wheel row: ' + err.message); }
+        this._theme.noPicker = true;
+        this._leavePicker();
+    }
+
     _dismissPicker(cancel) {
         this._pickerUntil = 0;
+        this._driveIndex = null;
         if (this._theme) this._theme.closePicker();
         const origin = this._pickerOrigin;
         this._pickerOrigin = null;
@@ -375,6 +402,8 @@ class Themes extends OnlineApp {
     _wheelInput(key, value) {
         const event = this._wheel.input(key, value, Date.now());
         if (!event || !this._settings.wheelMenu || !this._canPick()) return;
+        if (this._pickerUntil && Date.now() >= this._pickerUntil) this._dismissPicker(true);
+        if (layout(this._theme.data) === 'drive') { this._driveInput(event); return; }
         if (this._gallery && this._gallery.help) this._gallery.help = false;
         if (!this._pickerUntil && event !== 'press' && !this._pageVisible) {
             this._index = Math.max(0,this._themes.findIndex(t => t.id === this._settings.theme));
@@ -410,6 +439,7 @@ class Themes extends OnlineApp {
             oilC: typeof d.oilC === 'number' ? d.oilC : d.coolantC   // the oil's, else the coolant's
         });
         if ((this._wheel.gpu || this._pickerUntil) && !this._canPick()) this._leavePicker();
+        else if (this._pickerUntil && this._theme.pickerKind !== layout(this._theme.data)) this._dismissPicker(true);
     }
 
     _status() {
@@ -423,7 +453,7 @@ class Themes extends OnlineApp {
         }
         if (!this._car.fresh('speedKmh')) return 'Hidden: no speed from the car yet';
         if (this._target === 'shown') {
-            if (this._settings.wheelMenu && this._visible && this._theme && this._theme.data.stage === 'P' && this._gallery && !this._gallery.shown &&
+            if (this._settings.wheelMenu && this._visible && this._theme && layout(this._theme.data) && this._gallery && !this._gallery.shown &&
                 this._wheelStatus() === 'wheelRenderer')
                 return 'On the cluster    Wheel needs GPU renderer 2.1.20+ and Controller gate 1.3.0+';
             return 'On the cluster';

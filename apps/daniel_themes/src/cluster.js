@@ -337,19 +337,33 @@ class ClusterTheme extends EventEmitter {
         delete this.layerState[ref];
     }
 
-    // The parked picker gets its own layer while all instruments stay live.
+    // Show a full list only in stationary Park. Wheel browsing in Drive
+    // uses a different layout below the instruments, with its own bounds.
     showPicker(list, index, active) {
-        if (!this.cr || !this.shown || this.blocked || this.data.stage !== 'P' || this.data.speedKmh !== 0) return false;
-        const rgba = picker.picture(this.o.assets, list, index, active);
+        if (picker.layout(this.data) !== 'park') return false;
+        return this._picker('park', { x:1184, y:141, w:560, h:364, iw:picker.WIDTH, ih:picker.HEIGHT },
+            picker.picture(this.o.assets, list, index, active));
+    }
+
+    showDrivePicker(list, index, active) {
+        if (picker.layout(this.data) !== 'drive') return false;
+        return this._picker('drive', picker.STRIP, picker.drivePicture(this.o.assets, list, index, active));
+    }
+
+    _picker(kind, box, rgba) {
+        if (!this.cr || !this.shown || this.blocked) return false;
+        if (this.pickerKind !== kind) this.closePicker();
+        const w = box.iw || box.w, h = box.ih || box.h;
         if (!this.pickerRef) {
-            this.pickerRef = this.cr.image({ target: TARGET, klass: 'content', z: 5, visible: false,
-                x: 1184, y: 141, w: 560, h: 364, iw: picker.WIDTH, ih: picker.HEIGHT, sampling: 'bilinear' });
+            this.pickerRef = this.cr.image(Object.assign({ target: TARGET, klass: 'content', z: 5, visible: false,
+                iw: w, ih: h, sampling: 'bilinear' }, box));
             if (!this.pickerRef) { this.closePicker(); return false; }
+            this.pickerKind = kind;
             this.layerNames[this.pickerRef] = 'picker';
             this.cr.pixels(this.pickerRef, null, rgba);
             this.cr.set(this.pickerRef, { visible: true });
         } else {
-            const change = picker.difference(this.pickerPixels, rgba);
+            const change = picker.difference(this.pickerPixels, rgba, w, h);
             if (change.data.length) this.cr.pixels(this.pickerRef, change.rects, change.data);
         }
         this.pickerPixels = rgba;
@@ -359,6 +373,7 @@ class ClusterTheme extends EventEmitter {
     closePicker() {
         if (this.cr && this.pickerRef) this._dropLayer(this.pickerRef);
         this.pickerRef = null;
+        this.pickerKind = null;
         this.pickerPixels = null;
     }
 

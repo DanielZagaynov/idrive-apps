@@ -309,12 +309,16 @@ for (const file of fs.readdirSync(path.join(assetsDir, 'shared'))) {
     if (!sharedUsed.has(file)) fail('Unreferenced shared asset ' + file);
 }
 const gallery = readJson(tree+'/assets/gallery.json') || {};
+const strip = require('../src/picker.js').STRIP;
+const rows = decode(fs.readFileSync(path.join(assetsDir, 'wheel.png')));
+if (rows.width !== strip.w || rows.height !== strip.h * themesList.themes.length)
+    fail('Incomplete Drive menu rows');
 const browse = require('zlib').inflateSync(fs.readFileSync(path.join(APP,tree,'assets','browse.bin')));
 if (browse.length !== require('../src/picker.js').BYTES * themesList.themes.length) fail('Incomplete preview cache');
 const sourceIds = fs.readdirSync(path.join(APP,'themes')).filter(n=>n.endsWith('.json')).map(n=>n.slice(0,-5));
 const ids = ((themesList && themesList.themes)||[]).map(t=>t.id);
 if (ids.length < 17 || new Set(ids).size !== ids.length || sourceIds.sort().join()!==ids.slice().sort().join()) fail('Theme catalog is incomplete or duplicated');
-for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','gauges','mode_needle','mode_fill','mode_both','wheelMenu','wheelDisabled','wheelHow','failed','loading','live','waiting'])) {
+for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','gauges','mode_needle','mode_fill','mode_both','wheelMenu','wheelDisabled','wheelPosition','wheelHow','failed','loading','live','waiting'])) {
     if (!gallery[key]) fail('Missing gallery label '+key);
 }
 const lock = readJson(tree+'/npm-shrinkwrap.json');

@@ -41,7 +41,7 @@ const fs = require('fs');
 const EventEmitter = require('events');
 
 // The iDrive7-apps GPU renderer and the Store's regular renderer can
-// coexist. The former supplies steering input to the parked gallery.
+// coexist. The former supplies steering input to the wheel menu.
 const WHEEL_SOCKET = '/run/mgu-renderd/renderd.sock';
 const STORE_SOCKET = '/run/mgu-render/render.sock';
 const SOCKETS = process.env.MGU_RENDERD_SOCKET ? [process.env.MGU_RENDERD_SOCKET] : [WHEEL_SOCKET, STORE_SOCKET];

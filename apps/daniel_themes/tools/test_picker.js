@@ -1,9 +1,39 @@
 'use strict';
 const fs = require('fs');
 const assert = require('assert');
-const { Wheel, firstRow } = require('../src/picker.js');
+const { Wheel, firstRow, layout, STRIP, drivePicture, difference } = require('../src/picker.js');
 const { RenderClient, SOCKETS } = require('../src/mgu_render_client.js');
 const manifest = require('../package/manifest.json').proxies;
+for (const gear of ['D','S','M']) for (const speedKmh of [0,1,60,119.5,205])
+    assert.strictEqual(layout({stage:'D',program:gear,speedKmh}),'drive');
+assert.strictEqual(layout({stage:'P',speedKmh:0}),'park');
+for (const data of [{stage:'P',speedKmh:1},{stage:'D',speedKmh:5,gear:-1},{stage:'N',speedKmh:0},
+    {stage:'R',speedKmh:2},{stage:'D'},{speedKmh:72},{stage:'D',speedKmh:NaN},{stage:'D',speedKmh:-1},{}])
+    assert.strictEqual(layout(data),null);
+const assets=require('path').join(__dirname,'../package/assets');
+const list=require('../package/assets/themes.json').themes;
+let last = drivePicture(assets, list, 0, 'christmas');
+const orig = fs.readFileSync;
+try {
+    fs.readFileSync = () => {throw Error('read on Drive turn');};
+    for (let i=1; i<=list.length; i++) {
+        const next=drivePicture(assets,list,i%list.length,'christmas');
+        assert.strictEqual(next.length,4*STRIP.w*STRIP.h);
+        const change=difference(last,next,STRIP.w,STRIP.h);
+        assert(change.data.length);
+        if (!change.rects) change.data.copy(last);
+        else {
+            let off=0;
+            for(const r of change.rects) {
+                const len=4*r.w*r.h;
+                change.data.copy(last,r.y*STRIP.w*4,off,off+len);
+                off+=len;
+            }
+        }
+        assert(last.equals(next),'partial row mismatch');
+        last=next;
+    }
+} finally {fs.readFileSync=orig;}
 const wheel = new Wheel();
 const gpu = new RenderClient('picker-test');
 const packets = [];

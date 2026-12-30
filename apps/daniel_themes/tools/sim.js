@@ -197,6 +197,9 @@ function compose() {
 }
 
 function snapshot(name) {
+    // PNG composition can block this single-process simulator longer than
+    // the vehicle signal expiry. Keep all wire checks in a headless run.
+    if (process.argv.indexOf('--no-shots') >= 0) return 'checked ' + name;
     fs.writeFileSync(path.join(OUT, name), encode(1920, 720, compose()));
     return path.join('sim-out', name);
 }
@@ -400,7 +403,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // A theme is loaded one file per event-loop turn. Wait for its own
 // renderer handshake and pixels, even on a busy test machine.
 async function waitForTheme(id, expectWheel) {
-    const until = Date.now() + 6500;
+    const until = Date.now() + 15000;
     while (Date.now() < until) {
         const ct = sdkApp._theme;
         if (ct && ct.theme.id === id && sdkApp._renderer === 'ready' && sdkApp._target === 'shown' &&
@@ -438,15 +441,26 @@ function levelAt(g, value) {
 // The producer may have painted a new reading before the server's next
 // socket event. Require the exact settled value and the complete received
 // picture, with a deadline shorter than the signal expiry.
-async function waitForRpm(value) {
+async function waitForRpm(value, mph) {
     const ct = sdkApp._theme, bar = ct.bars.rpm, ref = ct.refs.plate2;
     const q = Math.round(value * 65535 / theme.rpm.max);
+    // The mock BMW transmits integer counts (1/64 km/h). Use the exact
+    // value that was sent, e.g. the sample for 50 mph differs by one fill level.
+    const wireMph = Math.round(mph * MPH * 64) / (64 * MPH);
+    const speedQ = Math.round(Math.min(wireMph / theme.speed.max, 1) * 65535);
     const deadline = Date.now() + 2250;
     while (Date.now() < deadline) {
-        if (bar.q === q && layers.has(ref) && layers.get(ref).img.equals(bar.pixels)) return;
+        const speed = ct.bars.speed, left = layers.get(ct.refs.plate);
+        const speedOK = mph == null || (left && speed.q === speedQ &&
+            left.img.equals(speed.pixels));
+        if (speedOK && bar.q === q && layers.has(ref) && layers.get(ref).img.equals(bar.pixels)) {
+            await wait(70);  // allow the final needle transform in the following socket packet
+            return;
+        }
         await wait(20);
     }
-    fail('Did not receive settled RPM plate at ' + value + ' (q=' + bar.q + ', expected ' + q + ')');
+    fail('Did not receive settled gauges at ' + value + ' rpm (q=' + bar.q + ', expected ' + q +
+        '; speed q=' + ct.bars.speed.q + ', expected ' + speedQ + ')');
 }
 
 function needleAt(g, value) {
@@ -510,9 +524,48 @@ async function backgroundWheel(){
     if(openCount || sdkApp._visible || !saved().wheelMenu || saved().theme!=='tide')fail('hidden apply stole focus or lost settings');
     if (saved().gaugeMode !== 'fill' || sdkApp._theme.gaugeMode !== 'fill' ||
         layers.get(sdkApp._theme.refs.needle_rpm).visible || !sdkApp._theme.bars.rpm.count) fail('wheel apply lost fill-only preference');
+    // The five-row P sheet closes at the shift. The next list button
+    // opens one compact name while driving, with the centre screen closed.
     list();drive({stage:'D',gearWire:3});
-    if(held || sdkApp._theme.pickerRef)fail('held wheel outside Park');
-    drive(parked);sdkApp._applyGate();
+    if(!held || sdkApp._theme.pickerRef)fail('Park sheet survived shift or Drive lost wheel');
+    theme=themeOf('tide');
+    drive({speedKmh:60*MPH,rpm:2100,gearWire:6,program:'S'});
+    await waitForRpm(2100);
+    list();roll(1);
+    await wait(120);
+    const driving = sdkApp._theme, row=layers.get(driving.pickerRef);
+    if (!held || !row || !row.visible || row.y < 570 || row.y + row.h >= 652 || row.w > 410 ||
+        sdkApp._driveIndex !== 2 || saved().theme !== 'tide' || sdkApp._index !== 1)
+        fail('drive menu was not a separate compact preview');
+    if (openCount || sdkApp._visible || gpu.visible || gpu.grabbing || gpu.claims.length) fail('Drive took over the centre screen');
+    levelAt('speed',60);levelAt('rpm',2100);
+    console.log('    ' + snapshot('wheel-drive.png'));
+    drive({speedKmh:72*MPH,rpm:3200,program:'M'});roll(3);
+    await waitForRpm(3200);
+    levelAt('speed',72);levelAt('rpm',3200);
+    if (driving.readouts.gear.text !== 'M4' || sdkApp._driveIndex !== 5 || !driving.pickerRef) fail('live gearbox or wheel failed during M/S change');
+    list();
+    if(driving.pickerRef || sdkApp._driveIndex!==null || saved().theme!=='tide') fail('Drive cancel applied a preview');
+    roll(1);
+    sdkApp._pickerUntil=Date.now()-1;click();
+    if(driving.pickerRef || sdkApp._driveIndex!==null || saved().theme!=='tide') fail('expired wheel selection applied');
+    list();roll(-1);click();
+    await waitForTheme('christmas',true);
+    if (openCount || !held || saved().theme!=='christmas' || saved().gaugeMode!=='fill') fail('moving selection failed');
+    list();roll(1);click();
+    await waitForTheme('tide',true);
+    if (openCount || saved().theme!=='tide' || saved().gaugeMode!=='fill') fail('moving restore failed');
+    for (const stop of [{stage:'N',gearWire:2},{stage:'R',gearWire:1}]) {
+        list();drive(stop);
+        if (held || sdkApp._theme.pickerRef || sdkApp._driveIndex!==null) fail('wheel held in '+stop.stage);
+        drive({stage:'D',gearWire:6,program:'D'});sdkApp._applyGate();
+        if (!held) fail('wheel did not return in Drive');
+    }
+    list();sdkApp._car.at.speedKmh=Date.now()-4000;sdkApp._applyGate();
+    if (held || sdkApp._theme.pickerRef || sdkApp._theme.shown) fail('Drive did not release after speed loss');
+    drive({speedKmh:45*MPH,stage:'D',gearWire:6});await waitForTheme('tide',true);
+    list();drive(parked);sdkApp._applyGate();
+    if(sdkApp._theme.pickerRef) fail('Drive card remained in Park');
     if(!held)fail('no wheel after returning to Park');
     list();drive({speedKmh:1});
     if(held || sdkApp._theme.pickerRef)fail('held wheel in motion');
@@ -568,7 +621,7 @@ async function backgroundWheel(){
     if (layers.has(pickerRef) || visible() !== layersFor(theme) - 4) fail('menu remained or a needle returned after wheel release');
     levelAt('speed', 0);
     levelAt('rpm', 780);
-    step('background wheel, no centre screen takeover, movement, expiry, reopen and BMW release');
+    step('background wheel in Park, Drive, S and M, expiry, reopen and BMW release');
 }
 
 async function startOnly() {
@@ -667,7 +720,8 @@ async function run() {
     await wait(150);
     if (handles.size!==1 || !pushed.size) fail('preview restore left duplicate handles');
     drive({ speedKmh: 0, rpm: 780, stage: 'P', gearWire: 2, fuelL: 30, rangeKm: 420, oilC: 104 });
-    await wait(800);
+    await waitForTheme('christmas', false);
+    await waitForRpm(780, 0);
     step('parked, engine idling');
     if (visible() !== layers.size) fail('not all layers visible with a fresh speed');
     if (targetState !== 'shown') fail(`target ${targetState} after showing`);
@@ -682,7 +736,7 @@ async function run() {
     const button = () => [1, 1, 0].forEach(n => menu('statusSpecialFunctionButton', 'menu', { operationPushButtonSpecialFunction: n }));
     const roll = n => menu('statusRotarySteps', 'steps', { operationStepsKnurlSteeringWheel: 127 + n });
     const press = () => [1, 1, 0].forEach(n => menu('statusRotaryPress', 'press', { operationPushButtonKnurlSteeringWheel: n }));
-    const refresh = () => { attrs.statusCarSpeed2.notify(); attrs.statusEngineSpeed2.notify(); };
+    const refresh = () => drive({});  // PNG snapshots can block the simulated car's event loop
     refresh();
     button(); roll(1); press();
     if (sdkApp._theme.pickerRef || sdkApp._index !== 0) fail('ungated wheel operated the picker');
@@ -700,6 +754,7 @@ async function run() {
     sdkApp._gallery = { shown: true, gpu: gate, paint() {} };
     sdkApp._applyGate();
     if(held) fail('wheel reserved before opt-in');
+    refresh();
     native.act('wheelMenu');
     if(!JSON.parse(fs.readFileSync(path.join(DATA,'settings.json'),'utf8')).wheelMenu)fail('wheel preference not saved');
     if (!held) fail('wheel route unavailable on parked foreground page');
@@ -721,13 +776,24 @@ async function run() {
     if (sdkApp._settings.theme !== 'christmas' || !sdkApp._theme || sdkApp._theme.pickerRef) fail('wheel press failed to restore Christmas');
     button();
     drive({ stage:'D', gearWire:3 });
-    if (held || sdkApp._theme.pickerRef) fail('shift out of Park left the list or wheel active');
+    if (!held || sdkApp._theme.pickerRef) fail('shift to Drive failed to close the parked list and retain the wheel');
+    drive({ speedKmh: 32 * MPH, rpm: 1400, stage:'D', gearWire:4 });
+    const centreIndex = sdkApp._index;
+    button(); roll(2);
+    if(sdkApp._driveIndex!==2 || sdkApp._index!==centreIndex || sdkApp._theme.pickerKind!=='drive')
+        fail('wheel scrolled the centre display in Drive');
+    button(); if(sdkApp._driveIndex!==null)fail('Drive menu cancel failed');
+    sdkApp._action('browse',1);
+    if(sdkApp._theme.pickerRef)fail('centre browsing opened a sheet while moving');
+    sdkApp._action('browse',-1);
+    native.act('wheelMenu');
+    if (held || sdkApp._wheel.active || sdkApp._settings.wheelMenu) fail('switch off did not restore BMW in Drive');
     sdkApp._gallery = native;
     await wait(250);
     if (layers.size !== layersFor(theme)) fail('wrong layer count after picker close');
 
     drive({ speedKmh: 60 * MPH, rpm: 1800, stage: 'D', gearWire: 5 });
-    await wait(1300);
+    await waitForRpm(1800, 60);
     step('60 mph, 1,800 rpm, D (the render\'s own values)');
     needleAt('speed', 60); needleAt('rpm', 1800); levelAt('speed', 60); levelAt('rpm', 1800);
     if (textInk(theme.readouts.speed.box) <= 0) fail('the speed readout has no text');
@@ -750,13 +816,13 @@ async function run() {
     }
 
     drive({ speedKmh: 180 * MPH, rpm: 7000, stage: 'D', gearWire: 10 });
-    await wait(1300);
+    await waitForRpm(7000, 180);
     step('180 mph, 7,000 rpm');
     needleAt('speed', 180); needleAt('rpm', 7000); levelAt('speed', 180); levelAt('rpm', 7000);
     console.log(`    ${snapshot('3-180mph.png')}`);
 
     drive({ speedKmh: 35 * MPH, rpm: 2600, stage: 'R', gearWire: 1 });
-    await wait(1300);
+    await waitForRpm(2600, 35);
     step('35 mph in R');
     needleAt('speed', 35); needleAt('rpm', 2600); levelAt('speed', 35); levelAt('rpm', 2600);
     console.log(`    ${snapshot('4-35mph-R.png')}`);
@@ -769,7 +835,7 @@ async function run() {
 
     car.online = true;
     drive({ speedKmh: 50 * MPH, rpm: 2000, stage: 'D', gearWire: 4 });
-    await wait(1300);
+    await waitForRpm(2000, 50);
     step('car back');
     if (visible() !== layers.size) fail('the theme did not come back with the speed');
 
@@ -851,7 +917,8 @@ async function run() {
     if(visible() || !/could not load/.test(status())) fail('essential layer failure left incomplete instruments visible');
     const hellos = stats.hellos;
     sockets.forEach((s) => s.destroy());
-    await wait(2500);
+    await waitForTheme('christmas', false);
+    await waitForRpm(2000, 50);
     step('cluster-render restarted');
     if (stats.hellos <= hellos) fail('the client did not reconnect');
     if (layers.size !== layersFor(theme) || !Array.from(layers.values()).every((l) => l.have)) fail('layers or their pixels not made again after the restart');

@@ -97,17 +97,17 @@ async function gallery() {
         wheelRenderer:'GPU renderer needed', wheelGate:'Update Controller gate',
         wheelSignals:'No wheel connection', wheelNoHold:'BMW has the controls',
         wheelGear:'Waiting for gear', wheelWait:'Wheel connecting',
-        wheelList:'List unavailable', wheelOff:'Enable cluster first', wheelPark:'Wheel menu in Park'
+        wheelList:'List unavailable', wheelOff:'Enable cluster first', wheelPosition:'Use Park or Drive'
     };
     for(const key in wheelText) label(key,wheelText[key],22,'#ffbd83','normal');
     label('wheelTitle','Steering wheel menu',36);
-    label('wheelHow','Turn on Wheel menu to use the list button in Park.',26,'#cfdaeb','normal');
+    label('wheelHow','Turn on Wheel menu for the steering wheel list button.',26,'#cfdaeb','normal');
     label('wheelUse1','Press the three-line list button to open or cancel.',26,'#cfdaeb','normal');
     label('wheelUse2','Roll to browse. Press the roller to apply the theme.',26,'#cfdaeb','normal');
-    label('wheelUse3','Works outside this app in Park. Switch off to restore BMW media.',25,'#afc0d8','normal');
+    label('wheelUse3','Drive shows one name. Park shows five. Switch off for BMW media.',25,'#afc0d8','normal');
     label('wheelSource','MGU Store source    cauliflowermossgrape/idrive7-apps',25,'#cfdaeb','normal');
     label('wheelTools','GPU renderer 2.1.20+   and   Controller gate 1.3.0+',26,'#cfdaeb','bold');
-    label('wheelRestart','Restart iDrive after updates. Open Cluster Themes in Park.',25,'#afc0d8','normal');
+    label('wheelRestart','Restart iDrive after updates. Set up the wheel while parked.',25,'#afc0d8','normal');
     label('wheelBack','Back to gallery',24);
     fs.writeFileSync(path.join(assets, 'gallery.json'), JSON.stringify(labels));
     const bank = new Pictures(assets);

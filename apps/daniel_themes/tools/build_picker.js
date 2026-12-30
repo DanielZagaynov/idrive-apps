@@ -7,9 +7,40 @@ const sharp = require('sharp');
 const path = require('path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const base = path.join(__dirname, '../package/assets');
-const { WIDTH, HEIGHT, firstRow, ROW_TOP, STEP, CARD_W, CARD_H } = require('../src/picker.js');
+const { WIDTH, HEIGHT, firstRow, ROW_TOP, STEP, CARD_W, CARD_H, STRIP } = require('../src/picker.js');
+
+// A single quiet, static row in Drive. Keep the full image list in Park.
+async function buildWheel() {
+    const list = JSON.parse(fs.readFileSync(path.join(base, 'themes.json'))).themes;
+    const w = STRIP.w, h = STRIP.h;
+    const canvas = createCanvas(w, h * list.length), c = canvas.getContext('2d');
+    list.forEach((t, i) => {
+        c.save();
+        c.translate(0, h * i);
+        const bg = c.createLinearGradient(0, 0, 0, h);
+        bg.addColorStop(0, '#282d35');
+        bg.addColorStop(1, '#10141b');
+        c.fillStyle = bg;
+        c.beginPath(); c.roundRect(0, 0, w, h, 8); c.fill();
+        c.fillStyle = '#f87d32'; c.fillRect(0, 6, 4, h - 12);
+        c.fillStyle = '#3e4651'; c.fillRect(48, 13, 1, h - 26);
+        c.fillStyle = '#ffffff';
+        c.font = 'bold 27px "Segoe UI", sans-serif';
+        c.textBaseline = 'middle';
+        c.fillText(t.name, 62, 31, 225);
+        c.font = '22px "Segoe UI", sans-serif';
+        c.fillStyle = '#ffc189'; c.textAlign = 'right';
+        c.fillText((i + 1) + ' / ' + list.length, w - 15, 32);
+        c.restore();
+    });
+    // Keep 8-bit RGBA. A small indexed palette can emit 4-bit pixels,
+    // which the head unit's lightweight PNG reader does not decode.
+    await sharp(canvas.toBuffer('image/png')).png({palette:false,compressionLevel:9})
+        .toFile(path.join(base,'wheel.png'));
+}
 
 async function buildPicker() {
+    await buildWheel();
     const list = JSON.parse(fs.readFileSync(path.join(base, 'themes.json'))).themes;
     const images = await Promise.all(list.map(t => loadImage(path.join(base, t.id, 'preview.png'))));
     const entries=[];
@@ -57,4 +88,4 @@ async function buildPicker() {
     fs.writeFileSync(path.join(base,'browse.bin'),zlib.deflateSync(Buffer.concat(entries),{level:9}));
 }
 if (require.main===module) buildPicker().catch(e=>{ console.error(e); process.exitCode=1; });
-module.exports={ buildPicker };
+module.exports={ buildPicker, buildWheel };
