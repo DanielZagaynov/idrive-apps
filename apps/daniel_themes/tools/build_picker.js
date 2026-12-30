@@ -2,14 +2,17 @@
 // Five visible themes, rendered at build time so the car only decodes one
 // small picture per detent. The active marker is added by the application.
 const fs = require('fs');
+const zlib = require('zlib');
+const sharp = require('sharp');
 const path = require('path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const base = path.join(__dirname, '../package/assets');
-const { WIDTH, HEIGHT, firstRow, ROW_TOP, STEP } = require('../src/picker.js');
+const { WIDTH, HEIGHT, firstRow, ROW_TOP, STEP, CARD_W, CARD_H } = require('../src/picker.js');
 
 async function buildPicker() {
     const list = JSON.parse(fs.readFileSync(path.join(base, 'themes.json'))).themes;
     const images = await Promise.all(list.map(t => loadImage(path.join(base, t.id, 'preview.png'))));
+    const entries=[];
     for (let index = 0; index < list.length; index++) {
         const canvas = createCanvas(WIDTH, HEIGHT), c = canvas.getContext('2d');
         const start = firstRow(index, list.length);
@@ -47,7 +50,11 @@ async function buildPicker() {
         label('Scroll to browse',10,HEIGHT-11,13,'#bcc6d0',false);
         label('Press to apply',218,HEIGHT-11,13,'#ffb177',true);
         fs.writeFileSync(path.join(base,list[index].id,'picker.png'),canvas.toBuffer('image/png'));
+        const card=await sharp(path.join(base,list[index].id,'preview.png')).resize(CARD_W,CARD_H)
+            .removeAlpha().ensureAlpha().raw().toBuffer();
+        entries.push(card,Buffer.from(c.getImageData(0,0,WIDTH,HEIGHT).data));
     }
+    fs.writeFileSync(path.join(base,'browse.bin'),zlib.deflateSync(Buffer.concat(entries),{level:9}));
 }
 if (require.main===module) buildPicker().catch(e=>{ console.error(e); process.exitCode=1; });
 module.exports={ buildPicker };

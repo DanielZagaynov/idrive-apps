@@ -88,7 +88,22 @@ async function gallery() {
     label('apply', 'Apply theme');
     label('toggle', 'Cluster');
     label('glow', 'Glow');
-    label('wheel', 'Wheel menu ready', 22, '#ffb57c', 'normal');
+    label('wheel', 'Wheel menu ready', 22, '#8bf0cd', 'bold');
+    const wheelText = {
+        wheelRenderer:'GPU renderer needed', wheelGate:'Update Controller gate',
+        wheelSignals:'No wheel connection', wheelNoHold:'BMW has the controls',
+        wheelGear:'Waiting for gear', wheelWait:'Wheel connecting',
+        wheelList:'List unavailable', wheelOff:'Enable cluster first', wheelPark:'Wheel menu in Park'
+    };
+    for(const key in wheelText) label(key,wheelText[key],22,'#ffbd83','normal');
+    label('wheelTitle','Steering wheel menu',36);
+    label('wheelUse1','Press the three-line list button to open or cancel.',26,'#cfdaeb','normal');
+    label('wheelUse2','Roll to browse. Press the roller to apply the theme.',26,'#cfdaeb','normal');
+    label('wheelUse3','These controls return to BMW when you leave this page.',25,'#afc0d8','normal');
+    label('wheelSource','MGU Store source    cauliflowermossgrape/idrive7-apps',25,'#cfdaeb','normal');
+    label('wheelTools','GPU renderer 2.1.20+   and   Controller gate 1.3.0+',26,'#cfdaeb','bold');
+    label('wheelRestart','Restart iDrive after updates. Open Cluster Themes in Park.',25,'#afc0d8','normal');
+    label('wheelBack','Back to gallery',24);
     fs.writeFileSync(path.join(assets, 'gallery.json'), JSON.stringify(labels));
     const bank = new Pictures(assets);
     for (const [index, t] of themes.entries()) {

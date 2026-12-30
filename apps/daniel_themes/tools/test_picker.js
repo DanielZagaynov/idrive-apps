@@ -2,7 +2,7 @@
 const fs = require('fs');
 const assert = require('assert');
 const { Wheel, firstRow } = require('../src/picker.js');
-const { RenderClient } = require('../src/mgu_render_client.js');
+const { RenderClient, SOCKETS } = require('../src/mgu_render_client.js');
 const manifest = require('../package/manifest.json').proxies;
 const wheel = new Wheel();
 const gpu = new RenderClient('picker-test');
@@ -30,7 +30,12 @@ try {
     fs.existsSync = () => false;
     ready(shared, 67, 13);
     assert(!gpu.routeWheel(true));
-    fs.existsSync = p => p === '/var/opt/mgu-renderd/mgu-renderd';
+    if (!process.env.MGU_RENDERD_SOCKET) assert.strictEqual(SOCKETS[0], shared, 'Prefer wheel renderer when both are running');
+    for (const installed of ['/var/opt/mgu-renderd/mgu-renderd','/var/opt/idrive7-renderd/current/mgu-renderd']) {
+        fs.existsSync = p => p === installed;
+        ready(shared, 67, 13);
+        assert(gpu.info.wheelRenderer && gpu.info.wheel && !gpu.info.fingers, 'missed ' + installed);
+    }
     fs.statSync = p => {
         assert.strictEqual(p, '/run/mgu-renderd/wheelgate');
         return { mtime: new Date(stamp) };

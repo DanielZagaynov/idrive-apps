@@ -105,9 +105,13 @@ try {
     assert(!gallery.shown && !gpu.grabbing);
     ready(7);
     assert(gpu.visible && gpu.grabbing && gpu.claims.length === 1 && frames > 0);
-    state.wheel = true;
+    state.wheelStatus = 'wheel';
     gallery.paint();
-    state.wheel = false;
+    tap(1190,40);
+    assert(gallery.help);
+    tap(801,448);
+    assert(!gallery.help);
+    state.wheelStatus = 'wheelRenderer';
     gallery.paint();
     words(0x4d520102, [1, 1, 1]);
     knob(0);

@@ -24,7 +24,7 @@ const { ClusterRender } = require('./cluster_render_client.js');
 const { ClusterTheme, findAssets } = require('./cluster.js');
 const { Gallery, NativePreview, wrap } = require('./gallery.js');
 const { Car } = require('./car.js');
-const { Wheel } = require('./picker.js');
+const { Wheel, warm, cool } = require('./picker.js');
 
 const logger = logging.getSDKLogger();
 
@@ -259,7 +259,12 @@ class Themes extends OnlineApp {
         const route = this._canPick() && this._car.wheelReady && gallery && gallery.shown;
         this._wheel.tick(route ? gallery.gpu : null, now);
         if (held && !this._wheel.active && this._pickerOrigin !== null) this._dismissPicker(true);
-        if (held !== this._wheel.active && gallery && gallery.shown) gallery.paint();
+        const status = this._wheelStatus();
+        if (this._lastWheelStatus !== status) {
+            this._lastWheelStatus = status;
+            logger.info('Wheel menu: ' + status);
+            if (gallery && gallery.shown) gallery.paint();
+        }
         this._render();
     }
 
@@ -268,6 +273,22 @@ class Themes extends OnlineApp {
         return !!(this._visible && this._pageVisible && !this._stopping && this._shouldShow() &&
             t.shown && !t.blocked && !t.noPicker && this._target === 'shown' && this._renderer === 'ready' &&
             !(g && g.shown && g.covered) && t.data.stage === 'P' && t.data.speedKmh === 0);
+    }
+
+    _wheelStatus() {
+        const t = this._theme, g = this._gallery;
+        if (!this._settings.enabled) return 'wheelOff';
+        if (!t || !t.data || !this._car || !this._car.fresh('speedKmh')) return 'wheelWait';
+        if (t.data.stage === undefined) return 'wheelGear';
+        if (t.data.stage !== 'P' || t.data.speedKmh !== 0) return 'wheelPark';
+        if (t.noPicker) return 'wheelList';
+        const info = g && g.gpu && g.gpu.ready && g.gpu.info;
+        if (!info || (!info.wheelRenderer && !info.wheel)) return 'wheelRenderer';
+        if (!info.wheel) return 'wheelGate';
+        if (!this._car.wheelReady) return 'wheelSignals';
+        if (this._wheel.failed === info) return 'wheelNoHold';
+        if (!this._wheel.active) return 'wheelWait';
+        return 'wheel';
     }
 
     _showPicker() {
@@ -301,6 +322,7 @@ class Themes extends OnlineApp {
     _wheelInput(key, value) {
         const event = this._wheel.input(key, value, Date.now());
         if (!event || !this._canPick()) return;
+        if (this._gallery && this._gallery.help) this._gallery.help = false;
         if (event === 'menu') {
             if (this._pickerUntil) this._dismissPicker(true);
             else {
@@ -341,7 +363,11 @@ class Themes extends OnlineApp {
                 : 'Connecting to the cluster renderer';
         }
         if (!this._car.fresh('speedKmh')) return 'Hidden: no speed from the car yet';
-        if (this._target === 'shown') return 'On the cluster';
+        if (this._target === 'shown') {
+            if (this._visible && this._theme && this._theme.data.stage === 'P' && this._gallery && !this._gallery.shown)
+                return 'On the cluster    Wheel needs GPU renderer 2.1.20+ and Controller gate 1.3.0+';
+            return 'On the cluster';
+        }
         if (this._target === 'parked' || this._target === 'locked') return `Waiting: the cluster is busy (${this._target})`;
         return 'Starting on the cluster';
     }
@@ -355,7 +381,7 @@ class Themes extends OnlineApp {
         else if (this._loading) status = 'loading';
         else if (this._renderer === 'ready' && this._shouldShow() && this._target === 'shown') status = 'live';
         return { themes:this._themes, index:this._index, active:this._settings.theme, status,
-            enabled:this._settings.enabled, glow:this._settings.glow, wheel:this._wheel.active };
+            enabled:this._settings.enabled, glow:this._settings.glow, wheelStatus:this._wheelStatus() };
     }
 
     _action(action, step) {
@@ -496,7 +522,15 @@ class Themes extends OnlineApp {
     _setVisible(visible) {
         if (this._stopping || this._visible === visible) return;
         this._visible = visible;
-        if (!visible) this._leavePicker();
+        if (!visible) {
+            this._leavePicker();
+            cool();
+        } else if (this._assets && this._themes.length) {
+            warm(this._assets, this._themes, err => {
+                if (err) logger.warn('Preview cache: ' + err.message);
+                else if (this._gallery && this._gallery.shown) this._gallery.paint();
+            });
+        }
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
         if (this._gallery) this._gallery.show(visible && this._pageVisible);
@@ -541,7 +575,7 @@ class Themes extends OnlineApp {
     _press(name, handler) {
         if (!this._visible || (this._gallery && this._gallery.shown && (this._gallery.controller || this._gallery.covered))) return;
         const now = Date.now();
-        const delay = name === C.previous || name === C.next ? 115 : PRESS_DEDUPE_MS;
+        const delay = name === C.previous || name === C.next ? 55 : PRESS_DEDUPE_MS;
         if (now - (this._lastPress[name] || 0) < delay) return;
         this._lastPress[name] = now;
         logger.info(`pressed ${name}`);
@@ -562,9 +596,11 @@ class Themes extends OnlineApp {
             this._gallery.paint(step);
             return;
         }
-        this._write(C.status, 'Text', status);
-        this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
-        this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn glow off' : 'Turn glow on');
+        if (!step) {
+            this._write(C.status, 'Text', status);
+            this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
+            this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn glow off' : 'Turn glow on');
+        }
         const t = this._themes[this._index], n = this._themes.length;
         if (!t) return;
         const active = t.id === this._settings.theme && this._settings.enabled && !this._loadError;
@@ -588,6 +624,7 @@ class Themes extends OnlineApp {
         logger.info(`${APP_ID} shutting down (${reason})`);
         if (this._gate) clearInterval(this._gate);
         this._leavePicker();
+        cool();
         if (this._loading) this._loading.stop();
         if (this._theme) this._theme.stop();
         if (this._car) this._car.stop();

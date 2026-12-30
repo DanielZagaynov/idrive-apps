@@ -458,7 +458,11 @@ class ClusterTheme extends EventEmitter {
             this.layerNames[this.pickerRef] = 'picker';
             this.cr.pixels(this.pickerRef, null, rgba);
             this.cr.set(this.pickerRef, { visible: true });
-        } else this.cr.pixels(this.pickerRef, null, rgba);
+        } else {
+            const change = picker.difference(this.pickerPixels, rgba);
+            if (change.data.length) this.cr.pixels(this.pickerRef, change.rects, change.data);
+        }
+        this.pickerPixels = rgba;
         return true;
     }
 
@@ -466,6 +470,7 @@ class ClusterTheme extends EventEmitter {
         if (!this.cr || !this.pausedBands) return;
         if (this.pickerRef) this._dropLayer(this.pickerRef);
         this.pickerRef = null;
+        this.pickerPixels = null;
         this.pausedBands.forEach(k => {
             const level = this.levels[k], b = level.band;
             const ref = this.cr.image({ target: TARGET, klass: 'content', z: 1, x: b.x, y: b.y, w: b.w, h: b.h,

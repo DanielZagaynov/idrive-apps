@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { decode } = require('./png.js');
+const picker = require('./picker.js');
 const { RenderClient, imageOp } = require('./mgu_render_client.js');
 
 const W = 1600,
@@ -63,23 +64,26 @@ class Pictures {
         this.labels = JSON.parse(fs.readFileSync(path.join(assets, 'gallery.json'), 'utf8'));
         this.imageById = new Map();
         this.entries = new Map();
+        this.decoded = new Map();
         this.seq = 0;
     }
     get(key) {
         if (this.entries.has(key)) return this.entries.get(key);
-        const raw =
-            key[0] === '@'
-                ? fs.readFileSync(path.join(this.assets, key.slice(1), 'preview.png'))
-                : Buffer.from(this.labels[key], 'base64');
-        const img = decode(raw);
-        const item = { imageId: ++this.seq, w: img.width, h: img.height, data: img.data };
+        let img;
+        if (key[0] === '~') img = picker.cached(this.assets,key.slice(1)).preview;
+        else if (key[0] === '@') img = decode(fs.readFileSync(path.join(this.assets,key.slice(1),'preview.png')));
+        else {
+            if (!this.decoded.has(key)) this.decoded.set(key,decode(Buffer.from(this.labels[key],'base64')));
+            img = this.decoded.get(key);
+        }
+        const item = { imageId: ++this.seq, w: img.width, h: img.height, data: img.data, opaque:img.opaque };
         this.imageById.set(item.imageId, item);
         this.entries.set(key, item);
         return item;
     }
     prune(keep, gpu) {
         this.entries.forEach((img, key) => {
-            if (keep && keep.has(img.imageId)) return;
+            if (keep && (keep.has(img.imageId) || key[0] === '~')) return;
             gpu.dropImage(img);
             this.entries.delete(key);
             this.imageById.delete(img.imageId);
@@ -100,12 +104,15 @@ function draw(bank, state, offset) {
     f.box(44, 35, 12, 12, 6, state.status === 'live' ? 0x68efbaff : 0xd2a656ff);
     const status = state.status === 'live' && !selected ? 'preview' : state.status;
     f.text(status, 76 + bank.get(status).w / 2, 40);
-    if (state.wheel) {
+    if (state.wheelStatus) {
+        const ready = state.wheelStatus === 'wheel';
+        const tint = ready ? 0x8bf0cdff : 0xffb579ff;
+        f.box(1038, 10, 343, 58, 14, 0x18283aff);
         for (let y = 30; y <= 50; y += 10) {
-            f.box(1085, y - 2, 4, 4, 1, 0xffab63ff);
-            f.box(1093, y - 2, 20, 4, 1, 0xffab63ff);
+            f.box(1056, y - 2, 4, 4, 1, tint);
+            f.box(1064, y - 2, 20, 4, 1, tint);
         }
-        f.text('wheel', 1241, 40);
+        f.text(state.wheelStatus, 1230, 40, Math.min(1, 269 / bank.get(state.wheelStatus).w));
     }
     f.text(t.id, W / 2, 39);
     f.text('count' + idx, 1480, 40);
@@ -120,7 +127,8 @@ function draw(bank, state, offset) {
         const w = 484 + 364 * focus,
             h = (w * 3) / 8;
         f.box(cx - w / 2 - 3, 256 - h / 2 - 3, w + 6, h + 6, 19, packed(color, Math.round(35 + 148 * focus)));
-        f.pic('@' + item.id, cx, 256, w, h, 16);
+        const small = (state.fast || i !== 0) && picker.cached(bank.assets, item.id);
+        f.pic((small ? '~' : '@') + item.id, cx, 256, w, h, 16);
         if (a > 0) f.box(cx - w / 2, 256 - h / 2, w, h, 16, packed('#030811', Math.round(110 * Math.min(1, a))));
     }
     if (Math.abs(offset) < 0.08) {
@@ -153,6 +161,18 @@ function draw(bank, state, offset) {
             f.box(b.x + 181, 494, 70, 36, 18, on ? packed(color, 255) : 0x445363ff);
             f.box(b.x + (on ? 219 : 185), 498, 28, 28, 14, on ? 0x0b111aff : 0xe2e8f1ff);
         }
+    }
+    if (state.help) {
+        f.box(0, 78, W, H - 78, 0, 0x030810e8);
+        f.box(252, 107, 1096, 405, 22, 0x263747ff);
+        f.box(254, 109, 1092, 401, 21, 0x101e2dff);
+        f.text('wheelTitle',800,160);
+        f.text(state.wheelStatus || 'wheelRenderer',800,210,1.23);
+        const rows = state.wheelStatus === 'wheel' ? ['wheelUse1','wheelUse2','wheelUse3'] :
+            ['wheelSource','wheelTools','wheelRestart'];
+        rows.forEach((k,i) => f.text(k,800,271+i*46));
+        f.box(584,418,432,64,15,0x263d53ff);
+        f.text('wheelBack',800,450);
     }
     return f;
 }
@@ -207,9 +227,7 @@ class Gallery {
             this.ready = false;
             this.unavailable();
         });
-        gpu.on('tick', () => {
-            if (this.slide) this.paint();
-        });
+        gpu.on('tick', () => { if (this.slide) this.paint(); });
     }
     open() {
         if (this.connected) return;
@@ -231,6 +249,9 @@ class Gallery {
         this.down = null;
         this.focus = (!this.controller && this.nativeFocus) || 'apply';
         this.slide = null;
+        this.help = false;
+        clearTimeout(this.sharpen);
+        this.fast = false;
         this.covered = false;
         const gpu = this.gpu;
         if (on) {
@@ -258,15 +279,24 @@ class Gallery {
     }
     paint(step) {
         if (!this.shown) return;
-        if (step) this.slide = { at: Date.now(), dir: Math.sign(step) };
+        if (step) {
+            const now = Date.now();
+            // Turning several detents should land immediately on the newest
+            // preview. Refine the centre card once the user stops turning.
+            this.slide = Math.abs(step) === 1 && !(now - this.lastTurn < 145) ? { at: now, dir: Math.sign(step) } : null;
+            this.lastTurn = now;
+            this.fast = true;
+            clearTimeout(this.sharpen);
+            this.sharpen = setTimeout(() => { this.fast = false; this.paint(); }, 175);
+        }
         let offset = 0;
         if (this.slide) {
-            const t = Math.min(1, Math.max(0, (Date.now() - this.slide.at) / 210));
-            offset = this.slide.dir * Math.pow(1 - t, 3);
+            const t = Math.min(1, Math.max(0, (Date.now() - this.slide.at) / 90));
+            offset = 0.48 * this.slide.dir * Math.pow(1 - t, 3);
             if (t === 1) this.slide = null;
         }
         try {
-            const frame = draw(this.bank, Object.assign({}, this.state(), { focus: this.focus }), offset);
+            const frame = draw(this.bank, Object.assign({}, this.state(), { focus: this.focus, fast:this.fast, help:this.help }), offset);
             this.gpu.frame(frame);
             // Rapid turns can outlast an animation. Bound the cache on every frame.
             this.bank.prune(frame.images, this.gpu);
@@ -294,6 +324,10 @@ class Gallery {
         if (!this.controller || !this.shown || this.covered) return;
         const prev = this.last;
         this.last = e;
+        if (this.help) {
+            if (control(e.press) && (!prev || !control(prev.press))) { this.help = false; this.paint(); }
+            return;
+        }
         if (prev && prev.knob !== 65535 && e.knob !== 65535) {
             const steps = ((e.knob - prev.knob + 32768) & 65535) - 32768;
             if (steps && Math.abs(steps) <= 24) this.turn(steps);
@@ -324,6 +358,11 @@ class Gallery {
         const dx = x - this.down.x,
             dy = y - this.down.y;
         this.down = null;
+        if (this.help || (x >= 1038 && x <= 1381 && y < 78 && this.state().wheelStatus)) {
+            this.help = !this.help;
+            this.paint();
+            return;
+        }
         if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
             if (this.controller) this.focus = 'apply';
             this.act('browse', dx < 0 ? 1 : -1);

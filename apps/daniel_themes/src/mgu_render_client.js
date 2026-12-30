@@ -40,10 +40,15 @@ const net = require('net');
 const fs = require('fs');
 const EventEmitter = require('events');
 
-// mgu-render's own socket, then the community renderers' one: an mgu-render before 0.2.0, or one still running on
-// the socket unit it started with, listens only there (a renderer that is not mgu-render answers READY alone)
-const SOCKETS = process.env.MGU_RENDERD_SOCKET ? [process.env.MGU_RENDERD_SOCKET] :
-    ['/run/mgu-render/render.sock', '/run/mgu-renderd/renderd.sock'];
+// The iDrive7-apps GPU renderer and the Store's regular renderer can
+// coexist. The former supplies steering input to the parked gallery.
+const WHEEL_SOCKET = '/run/mgu-renderd/renderd.sock';
+const STORE_SOCKET = '/run/mgu-render/render.sock';
+const SOCKETS = process.env.MGU_RENDERD_SOCKET ? [process.env.MGU_RENDERD_SOCKET] : [WHEEL_SOCKET, STORE_SOCKET];
+function wheelRendererInstalled() {
+    return fs.existsSync('/var/opt/idrive7-renderd/current/mgu-renderd') ||
+        fs.existsSync('/var/opt/mgu-renderd/mgu-renderd');
+}
 const M = { HELLO: 1, PLACE: 2, SHOW: 3, ATLAS: 4, RAMP: 5, LAYER: 6, FRAME: 7, DROP_LAYER: 8, CLAIM: 9, IMAGE: 10, DROP_IMAGE: 11, FPS: 12,
     VIDEO: 13, DROP_VIDEO: 14 };
 const X = { MODE: 0x4d520001, GRAB: 0x4d520002, PIXMAP: 0x4d520003, PIXELS: 0x4d520004, PALETTE: 0x4d520005, FINGERS: 0x4d520006,
@@ -147,6 +152,7 @@ class RenderClient extends EventEmitter {
         this.sock = s;
         s.on('connect', () => {
             this.connected = true;
+            this.info = null;
             this._reset();
             s.setNoDelay(true);
             this._write(hello);
@@ -213,9 +219,9 @@ class RenderClient extends EventEmitter {
     _event(type, p) {
         if (type === X.READY && p.length >= 52) {
             const modes = [], caps = p.readUInt32LE(8);
-            const wheel = this.endpoint === '/run/mgu-renderd/renderd.sock' && p.length === 52 &&
-                p.readUInt32LE(0) === 1 && (caps & 64) !== 0 && (caps & ~127) === 0 &&
-                fs.existsSync('/var/opt/mgu-renderd/mgu-renderd');
+            const wheelRenderer = this.endpoint === WHEEL_SOCKET && p.length === 52 &&
+                p.readUInt32LE(0) === 1 && (caps & ~127) === 0 && wheelRendererInstalled();
+            const wheel = wheelRenderer && (caps & 64) !== 0;
             if (p.readUInt32LE(4) & 1) modes.push('layer');
             if (p.readUInt32LE(4) & 2) modes.push('embed');
             this.native = true;
@@ -225,7 +231,7 @@ class RenderClient extends EventEmitter {
                 touch: !!(caps & CAPS.touch), controller: !!(caps & CAPS.controller),
                 frontGate: !!(caps & CAPS.frontGate), pixmap: !!(caps & CAPS.pixmap), video: !!(caps & CAPS.video),
                 zeroCopy: !!(caps & CAPS.zeroCopy), fingers: !wheel && !!(caps & CAPS.fingers), wheel, controllerHold: !!(caps & CAPS.controllerHold),
-                videoNv12: !!(caps & CAPS.videoNv12),
+                videoNv12: !!(caps & CAPS.videoNv12), wheelRenderer,
             };
         } else if (type === E.READY) {
             this.ready = true; this.errLogged = false;
@@ -456,7 +462,7 @@ class RenderClient extends EventEmitter {
         }
         const head = Buffer.alloc(12);
         head.writeUInt32LE(id, 0); head.writeUInt32LE(img.w, 4); head.writeUInt32LE(img.h, 8);
-        this._write(msg(M.IMAGE, Buffer.concat([head, premultiply(img.data)])));
+        this._write(msg(M.IMAGE, Buffer.concat([head, img.opaque ? img.data : premultiply(img.data)])));
         this.sent.image.set(id, { bytes, used: this.useSeq });
         this.imageBytes += bytes;
     }
