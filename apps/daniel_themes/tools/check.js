@@ -267,7 +267,7 @@ const themesList = readJson(`${tree}/assets/themes.json`);
             sc.points.forEach((p, i) => { if (i && p[0] <= sc.points[i - 1][0]) fail(`theme ${th.id}: ${g} points must rise (${p[0]})`); });
         });
         const fonts = t.glyphFile ? JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir,t.glyphFile)))) : readJson(tree+'/assets/'+th.id+'/glyphs.json') || {};
-        const need = { speed: '0123456789', gear: 'PRND123456789', rpm: '0123456789,', range: '0123456789-' };
+        const need = { speed: '0123456789', gear: 'PRNDSM123456789', rpm: '0123456789,', range: '0123456789-' };
         Object.keys(t.readouts || {}).forEach((k) => {
             const f = fonts[k];
             if (!f) { fail(`assets/${th.id}/glyphs.json has no ${k}`); return; }

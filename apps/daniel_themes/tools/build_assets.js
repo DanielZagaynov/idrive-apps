@@ -45,7 +45,7 @@ const FONTS = path.resolve(arg('--fonts') || process.env.THEMES_FONTS ||
     path.join(APP, '..', '..', '..', 'ref-idrive7-apps', 'kit', 'runtime', 'fonts'));
 const ATLAS_SIZE = 200;              // gear_barlow's 200 px size: capitals and digits 140 px tall
 const ATLAS_CAP = 140;
-const CHARS = { speed: '0123456789', gear: 'PRND0123456789', rpm: '0123456789,', range: '0123456789-' };
+const CHARS = { speed: '0123456789', gear: 'PRNDSM0123456789', rpm: '0123456789,', range: '0123456789-' };
 
 function ffmpegPath() {
     const given = arg('--ffmpeg') || process.env.FFMPEG;
@@ -208,13 +208,21 @@ function comma(cap) {
 function font(atlas, def, chars) {
     const cap = def.capHeight, stretch = def.stretch || 1, bold = def.bold || 0;
     // bold grows the ink `bold` px on every side: scale to cap - 2 * bold so the capitals end cap tall
-    const k = (cap - 2 * bold) / ATLAS_CAP, kx = k * stretch, R = Math.max(2, Math.round(cap * 0.06)), glyphs = {};
+    const k = (cap - 2 * bold) / ATLAS_CAP, R = Math.max(2, Math.round(cap * 0.06)), glyphs = {};
     for (const ch of chars) {
         let g;
         if (ch === ',') g = comma(cap);
         else {
             const src = atlas.s.glyphs[ch.charCodeAt(0)];
             if (!src) throw new Error(`gear_barlow has no '${ch}'`);
+            let kx = k * stretch;
+            // Fit the wider M beside the widest digit in the existing layer.
+            // Keep the other glyphs and the renderer's image budget unchanged.
+            if (ch === 'M') {
+                const digit = Math.max(...Array.from('123456789', c => atlas.s.glyphs[c.charCodeAt(0)][6]));
+                const room = def.box[2] - Math.round(digit * kx + 2 * bold) - 6;
+                kx = Math.min(kx, (room - 2 * bold) / src[6]);
+            }
             const bm = Buffer.alloc(src[2] * src[3]);
             for (let y = 0; y < src[3]; y++) atlas.alpha.copy(bm, y * src[2], (src[1] + y) * atlas.s.atlasW + src[0], (src[1] + y) * atlas.s.atlasW + src[0] + src[2]);
             const r = resample(bm, src[2], src[3], kx, k);

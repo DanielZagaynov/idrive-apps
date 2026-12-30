@@ -5,7 +5,7 @@
  * kit/runtime/car.js), with how fresh each one is.
  *
  *   const car = new Car(someipBuilders, logger);
- *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage, fuelL, rangeKm, oilC, coolantC }
+ *   car.on('change', () => car.data());   // { speedKmh, rpm, gear, stage, program, fuelL, rangeKm, oilC, coolantC }
  *   car.fresh('speedKmh')                 // read within STALE_MS
  *   car.start(); ... car.stop();
  *
@@ -38,6 +38,16 @@ const GEARS = { G1: 1, G2: 2, G3: 3, G4: 4, G5: 5, G6: 6, G7: 7, G8: 8, G9: 9, G
 const gearOf = (x) => (typeof x === 'number' ? (x >= 3 && x <= 12 ? x - 2 : x === 1 ? -1 : x === 2 ? 0 : undefined) : GEARS[x]);
 /* statusActualStageDrive: P = 1, R = 2, N = 3, D = 4 */
 const STAGES = { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' };
+/* MDrive.dataDisplayGearbox is the transmission program. The separate
+ * driving experience switch (e.g. SPORT) says nothing about D vs S. */
+function programOf(raw) {
+    switch (raw) {
+    case 0: case '0': case 'D': case 'D_MINUS_PROGRAMM': return 'D';
+    case 1: case '1': case 'S': case 'S_MINUS_PROGRAMM': return 'S';
+    case 2: case '2': case 'M': case 'M_MINUS_PROGRAMM': return 'M';
+    default: return undefined;
+    }
+}
 /* DataPowerTrain2.statusGearSelectionDrive: N = 1, R = 2, P = 3, NP = 4, _1 = 5 ... _9 = 13 */
 function selectionOf(x) {
     const n = typeof x === 'number' ? x : ({ N: 1, R: 2, P: 3, NP: 4 })[x] || (/^_\d$/.test(String(x)) ? 4 + Number(String(x).slice(1)) : undefined);
@@ -58,6 +68,7 @@ function scaled(kind, raw) {
 const VEHICLE2 = 'de.bmw.infotainment.vehicle.Vehicle2';
 const CDS = 'de.bmw.infotainment.vehicle.CDS';
 const VEHICLE_INFO = 'de.bmw.infrastructure.VehicleInformation';
+const MDRIVE = 'de.bmw.infotainment.misc.MDrive';
 const KOMBI = 'de.bmw.infotainment.KombiIF';
 
 /* Engine temperatures: raw - 48 deg C, 255 none (as idrive7-apps' live_data). */
@@ -87,17 +98,28 @@ const FIELDS = {
             if (typeof r === 'number' && r >= 0 && r < 4095) car._put('rangeKm', r);
         }
     },
+    [MDRIVE]: {
+        dataDisplayGearbox: (car, v) => {
+            const program = programOf(v && v.displayProgramGearbox);
+            if (program === undefined) car._forget('program');
+            else car._put('program', program);
+        }
+    },
     [VEHICLE_INFO]: {
         statusGearboxDrive: (car, v) => {
             const s = STAGES[v && v.statusActualStageDrive], g = gearOf(v && v.statusActualGearDrive);
-            if (s !== undefined) car._put('stage', s);
-            if (g !== undefined) car._put('gear', g);
+            car._transmission(s, g);
         },
         DataPowerTrain2: (car, v) => {
             const sel = selectionOf(v && v.statusGearSelectionDrive);
             if (!sel) return;
-            if (sel.stage !== undefined) car._put('stage', sel.stage);
-            car._put('gear', sel.gear);
+            // NP cannot distinguish neutral from park. Keep an explicit
+            // P or N, but never carry a previous forward program into NP.
+            if (!sel.stage) {
+                car._forget('program');
+                if (car.values.stage !== 'P' && car.values.stage !== 'N') car._forget('stage');
+            }
+            car._transmission(sel.stage, sel.gear);
         }
     }
 };
@@ -132,7 +154,7 @@ class Car extends EventEmitter {
 
     data() {
         const v = this.values;
-        return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, fuelL: v.fuelL, rangeKm: v.rangeKm, oilC: v.oilC, coolantC: v.coolantC };
+        return { speedKmh: v.speedKmh, rpm: v.rpm, gear: v.gear, stage: v.stage, program: v.program, fuelL: v.fuelL, rangeKm: v.rangeKm, oilC: v.oilC, coolantC: v.coolantC };
     }
 
     /* Speed and RPM time out even on a notification-only interface.
@@ -170,6 +192,7 @@ class Car extends EventEmitter {
     }
 
     _read(iface, proxy, f) {
+        if (iface === MDRIVE || iface === VEHICLE_INFO) return Promise.resolve(); // subscription only
         const attr = proxy[f];
         if (!attr || typeof attr.getValue !== 'function') return Promise.resolve();
         return Promise.resolve(attr.getValue())
@@ -193,8 +216,32 @@ class Car extends EventEmitter {
         this._fromRead = false;
     }
 
+    _transmission(stage, gear) {
+        // Both gear sources report D for all forward programs. Only an
+        // exit from drive cancels S/M without a new program notification.
+        if (stage === 'P' || stage === 'N' || stage === 'R' || gear === -1) {
+            this._forget('program');
+            if (!stage) stage = 'R';
+            gear = stage === 'R' ? -1 : 0;
+        }
+        this._put('stage', stage);
+        this._put('gear', gear);
+    }
+
+    _forget(key) {
+        if (this.at[key] === undefined) return;
+        delete this.values[key];
+        delete this.at[key];
+        delete this.readable[key];
+        this.emit('change', key, undefined);
+    }
+
     _put(key, value) {
         if (value === null || value === undefined || (typeof value === 'number' && !isFinite(value))) return;
+        // A program may stay unchanged for the whole drive. Drop it after
+        // a lost feed unless a new program arrived during reconnection.
+        if (key === 'speedKmh' && this.at.speedKmh !== undefined && !this.fresh('speedKmh') &&
+            this.at.program <= this.at.speedKmh) this._forget('program');
         const changed = this.values[key] !== value;
         this.values[key] = value;
         this.at[key] = Date.now();

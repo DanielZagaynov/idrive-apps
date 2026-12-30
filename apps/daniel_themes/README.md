@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.3.0 keeps the existing selection and settings,
+this directory. Version 0.3.1 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 ## Choosing a theme
@@ -47,6 +47,15 @@ speed and RPM bands independently of fuel and temperature.
 
 ## Signals and limits
 
+The gear readout shows **D3** for Drive, **S3** for automatic sport
+and **M3** for manual when third gear is engaged. The letter can change
+without a shift. It follows `MDrive.dataDisplayGearbox.displayProgramGearbox`
+independently of the SPORT driving experience setting. Gear numbers still
+come from VehicleInformation. Park, Reverse and Neutral take priority.
+If the transmission program is unavailable, the app keeps the original
+selector and gear display. A selector without a gear number shows just
+the letter.
+
 The app requests the cluster overlay only when enabled and a speed
 sample has arrived in the last 2.5 seconds. The gate checks every 250 ms.
 If the signal goes stale or an essential layer is refused, the app
@@ -69,7 +78,7 @@ both copies of the image data. Available headroom on a specific car depends
 on other running apps.
 
 The owner confirmed the previous Christmas Wood build and switching on
-the car. Version 0.3.0 has desktop and protocol simulator coverage. The
+the car. Version 0.3.1 has desktop and protocol simulator coverage. The
 physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 
@@ -81,6 +90,7 @@ The art tools run on a current desktop Node installation. The committed
 
 ```sh
 node tools/check.js
+node tools/test_transmission.js
 node tools/test_instruments.js
 node tools/test_gallery.js
 node --expose-gc tools/sim.js

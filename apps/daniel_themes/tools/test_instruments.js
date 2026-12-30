@@ -56,6 +56,10 @@ function checkTheme(th) {
         const r = ct.readouts[k];
         assert(width(r.font, probe[k]) <= r.w, k + ' clipped');
     }
+    for (const mode of 'DSM') for (let n = 1; n <= 9; n++) {
+        const r = ct.readouts.gear;
+        assert(width(r.font, mode + n) <= r.w, mode + n + ' clipped');
+    }
     ct.start();
     try {
         const signal = { speedKmh: 60 / 0.621371, gear: 5, stage: 'D', rpm: 2700, rangeKm: 420 };
@@ -64,6 +68,16 @@ function checkTheme(th) {
         assert.strictEqual(ct.readouts.speed.text, '60');
         assert.strictEqual(ct.readouts.rpm.text, '2,700');
         assert.strictEqual(ct.readouts.gear.text, 'D5');
+        const gear = ct.readouts.gear, drivePixels = Buffer.from(gear.img);
+        for (const program of ['S', 'M', 'D']) {
+            const previous = Buffer.from(gear.img);
+            ct.update(Object.assign({}, signal, { program }));
+            ct.lastText = 0;
+            ct._tick();
+            assert.strictEqual(gear.text, program + '5');
+            assert(!previous.equals(gear.img), program + ' did not redraw');
+        }
+        assert(drivePixels.equals(gear.img), 'Returning to drive left old pixels');
         assert.strictEqual(ct.readouts.range.text, '261');
         const fuel = ct.levels.fuel,
             temp = ct.levels.temp;

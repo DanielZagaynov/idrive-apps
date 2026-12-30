@@ -243,6 +243,7 @@ class Themes extends OnlineApp {
             rpm: car.fresh('rpm') ? d.rpm : undefined,
             gear: car.fresh('gear') ? d.gear : undefined,
             stage: car.fresh('stage') ? d.stage : undefined,
+            program: car.fresh('program') ? d.program : undefined,
             fuelL: d.fuelL,             // slow, and not a safety matter: the last value stands
             rangeKm: d.rangeKm,
             oilC: typeof d.oilC === 'number' ? d.oilC : d.coolantC   // the oil's, else the coolant's

@@ -175,7 +175,7 @@ class Attr {
     constructor(get, notifyOnly) { this.get = get; this.subs = []; this.notifyOnly = !!notifyOnly; }
     subscribe(fn) { this.subs.push(fn); return Promise.resolve(); }
     getValue() {
-        if (this.notifyOnly) return Promise.reject(new Error('no getter'));
+        if (this.notifyOnly) { fail('tried to read a subscription-only field'); return Promise.reject(new Error('no getter')); }
         if (!car.online) return Promise.reject(new Error('timeout'));
         const v = this.get();
         return v === undefined ? Promise.reject(new Error('no value yet')) : Promise.resolve(v);
@@ -187,6 +187,7 @@ const attrs = {
     statusEngineSpeed2: new Attr(() => (car.v.rpm === undefined ? undefined : { actualValueRPMEngineCrankshaft: Math.round(car.v.rpm / 0.25) })),
     statusGearboxDrive: new Attr(() => (car.v.stage === undefined ? undefined : { statusActualStageDrive: car.v.stage, statusActualGearDrive: car.v.gearWire }), true),
     DataPowerTrain2: new Attr(() => undefined, true),
+    dataDisplayGearbox: new Attr(() => car.v.program === undefined ? undefined : { displayProgramGearbox: car.v.program }, true),
     statusRangeTankStatus: new Attr(() => (car.v.fuelL === undefined ? undefined : { fluidLevelFuelTank: car.v.fuelL, range: car.v.rangeKm })),
     statusEngineTemperature: new Attr(() => (car.v.oilC === undefined ? undefined : { temperatureEngineOilDrive: car.v.oilC + 48, temperatureEngineDrive: car.v.oilC + 40 }))
 };
@@ -194,6 +195,7 @@ const IFACES = {
     'de.bmw.infotainment.vehicle.Vehicle2': ['statusCarSpeed2'],
     'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2', 'statusEngineTemperature'],
     'de.bmw.infotainment.KombiIF': ['statusRangeTankStatus'],
+    'de.bmw.infotainment.misc.MDrive': ['dataDisplayGearbox'],
     'de.bmw.infrastructure.VehicleInformation': ['statusGearboxDrive', 'DataPowerTrain2']
 };
 const someipBuilders = {
@@ -421,6 +423,21 @@ async function run() {
     if (textInk(theme.readouts.speed.box) <= 0) fail('the speed readout has no text');
     if (textInk(theme.readouts.gear.box) <= 0) fail('the gear readout has no text');
     console.log(`    ${snapshot('2-60mph.png')}`);
+
+    // A shifter change without a gear change must redraw the same layer.
+    const gearText = () => sdkApp._theme.readouts.gear.text;
+    if (gearText() !== 'D3') fail('missing D3 without MDrive');
+    for (const pair of [['S_MINUS_PROGRAMM', 'S3'], [2, 'M3'], [0, 'D3']]) {
+        // PNG composition blocks the test clock on older versions of Node.
+        attrs.statusCarSpeed2.notify();
+        attrs.statusEngineSpeed2.notify();
+        car.v.program = pair[0];
+        attrs.dataDisplayGearbox.notify();
+        await wait(280);
+        if (gearText() !== pair[1]) fail('expected ' + pair[1] + ', got ' + gearText());
+        if (sdkApp._theme.readouts.rpm.text !== '1,800') fail('lost rpm while changing program');
+        console.log('    ' + snapshot('2-' + pair[1] + '.png'));
+    }
 
     drive({ speedKmh: 180 * MPH, rpm: 7000, stage: 'D', gearWire: 10 });
     await wait(800);

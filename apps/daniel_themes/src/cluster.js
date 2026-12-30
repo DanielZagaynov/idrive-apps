@@ -21,7 +21,7 @@
  *
  *   const ct = new ClusterTheme(ClusterRender, { app, assets, theme, logger });
  *   ct.load(); ct.start();
- *   ct.update({ speedKmh, rpm, gear, stage, fuelL, rangeKm }); ct.show(true);
+ *   ct.update({ speedKmh, rpm, gear, stage, program, fuelL, rangeKm }); ct.show(true);
  */
 const fs = require('fs');
 const zlib = require('zlib');
@@ -171,10 +171,12 @@ function texts(theme, d) {
         out.speed = String(Math.max(0, Math.round(v)));
     }
     const inGear = typeof d.gear === 'number' && d.gear > 0 && d.gear < 10;
-    if (d.stage === 'D' && inGear) out.gear = `D${d.gear}`;     // the gear the box is in, as BMW shows it
-    else if (d.stage === 'P' || d.stage === 'R' || d.stage === 'N' || d.stage === 'D') out.gear = d.stage;
+    if (d.stage === 'P' || d.stage === 'R' || d.stage === 'N') out.gear = d.stage;
     else if (d.gear === -1) out.gear = 'R';
-    else if (typeof d.gear === 'number' && d.gear > 0 && d.gear < 10) out.gear = String(d.gear);
+    else if (d.stage === 'D' || inGear) {
+        const mode = d.program === 'S' || d.program === 'M' || d.program === 'D' ? d.program : (d.stage === 'D' ? 'D' : '');
+        out.gear = mode + (inGear ? String(d.gear) : '');
+    }
     if (typeof d.rpm === 'number') out.rpm = withCommas(Math.round(d.rpm / 100) * 100);
     if (typeof d.rangeKm === 'number') out.range = String(Math.max(0, Math.round(theme.speed.unit === 'mph' ? d.rangeKm * KM_TO_MI : d.rangeKm)));
     return out;

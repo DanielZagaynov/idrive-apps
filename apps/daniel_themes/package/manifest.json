@@ -125,6 +125,14 @@
         "statusEngineTemperature": "rs"
       }
     },
+    "de.bmw.infotainment.misc.MDrive": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "dataDisplayGearbox": "s"
+      }
+    },
     "de.bmw.infrastructure.VehicleInformation": {
       "instances": [
         "1"
