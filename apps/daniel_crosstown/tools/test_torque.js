@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { Reader, pages, candidate } = require('../src/torque');
+const { Reader, pages, candidate } = require('./schema');
 const { Monitor } = require('../src/monitor');
 const db = {
     unrelated: { stuff: { message: 'abc"{}[]\\def' } },
@@ -85,7 +85,7 @@ console.log(
     'Torque lookup passed: 14 stream splits, fault paths, driver vs command names, passive samples, large schema.'
 );
 const { PassThrough } = require('stream');
-const { readStream } = require('../src/torque');
+const { readStream } = require('./schema');
 const stream = new PassThrough();
 stream.setEncoding('utf8');
 let passed = 0;

@@ -1,15 +1,16 @@
-# Crosstown Inputs 0.1.2
+# Crosstown Inputs 0.1.3
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
 
+## Stability check
+
+Version 0.1.3 moves the full catalog lookup to the desktop tool, keeps a fixed rolling buffer for input timings, and limits the HMI to one outstanding write per component. It handles app status readiness and visibility changes. No extra permissions or higher process limits are needed.
+
+When live inputs are hidden, the overview includes a session number (the app process ID). If iDrive unexpectedly returns to its menu, compare the number on the next launch. A different number indicates a new process. A matching number suggests the original process survived. This does not identify why iDrive left the screen.
+
 ## Check steering torque
 
-Choose **Check steering torque** while parked with the engine and drive-ready state off. Leave the wheel and pedals alone. The lookup searches the standard local iDrive 7 interface catalog for potential steering torque names. It reads metadata for fields with notifications or getters and follows their data types. It does not invoke any of the fields it finds, contact the steering controller or change permissions. The original two steering angle subscriptions are also checked for a numeric member with a matching name.
-
-- **Possible torque** is a name match only. Photograph the field and member, then use **Next result** if offered.
-- **Unverified member** means a matching numeric member arrived in a steering message. Its meaning and units still need verification. Neither diagnostic screen authorizes game input.
-- **No named torque match** means no readable field matched the naming rules in the catalog checked. Abbreviated names or other interfaces can be missed.
-- **Access denied** or **Catalog unavailable** means the app could not read the catalog. Leave the access settings alone. A local copy of the catalog can also be checked offline with the optional desktop tool below.
+While parked with drive-ready and engine off, choose **Check steering torque**. Leave the wheel and pedals alone. The screen checks the two existing steering messages for a numeric member whose name suggests torque. No additional services are contacted. The result is a snapshot. **No torque member observed** applies only to these feeds, and **Unverified member** requires separate confirmation of meaning and units.
 
 No reading is interpreted as torque just because it changes with steering angle. The Wheel A and B display uses counts relative to nominal center, with A byte-swapped and B in native order per the [iDrive 7 Live Data reference](https://github.com/cauliflowermossgrape/idrive7-apps/blob/0a5f8bb27199cd17b13198de098e7e539512096f/apps/live_data/signals.js). Calibration is provisional.
 
@@ -35,6 +36,7 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
     node tools/test.js
     node tools/test_torque.js
     node tools/sim.js
+    node tools/soak.js
     node tools/build.js --mgu-store <local-mgu-store-checkout>
 
 Optional desktop check for an existing local file

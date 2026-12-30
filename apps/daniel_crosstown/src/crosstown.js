@@ -3,7 +3,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const sdk = require('oap-sdk/src/someip/someipBuilders');
 const { Monitor, Observer } = require('./monitor.js');
-const torque = require('./torque.js');
+
 const logger = logging.getSDKLogger();
 const MAIN = 'ST_Crosstown_Main';
 const C = {
@@ -30,14 +30,29 @@ class Crosstown extends OnlineApp {
         this._actionById = {};
         this._lastPress = {};
         this._sent = {};
-        this.on('initialized', () => this._setupHmi().catch((e) => logger.error(e.message)));
+        this._pending = {};
+        this._ready = false;
+        this.on('appStatusProxyReady', () => {
+            if (this._stopping) return;
+            if (this._ready && this._visible) this._reportVisible();
+            else this._reportActive();
+        });
+        this.on('changeVisibility', (data) => {
+            if (data && data.visible === false) this._setVisible(false);
+        });
+        this.on('initialized', () =>
+            Promise.resolve()
+                .then(() => this._setupHmi())
+                .catch((e) => logger.error(String(e)))
+        );
         this.on('entryPointExecute', (uuid) => this._open(uuid));
         this.on('error', (e) => logger.warn(e.message));
         this.on('shutdown', () => {
+            if (this._stopping) return;
             this._stopping = true;
             clearTimeout(this._hideTimer);
             clearInterval(this._tick);
-            this._stopLookup();
+            this._torque = null;
             this._observer.close();
             Promise.resolve()
                 .then(() => this.destroyBundles())
@@ -59,26 +74,20 @@ class Crosstown extends OnlineApp {
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
         this._bind(C.torque, () => {
-            if (this._lookupPages) {
-                this._lookupPages.shift();
-                if (!this._lookupPages.length) this._stopLookup();
-            } else if (this._cancelLookup) this._stopLookup();
-            else {
-                this._detail = null;
-                this._signals = null;
-                this._cancelLookup = torque.lookup((error, data) => {
-                    this._cancelLookup = null;
-                    if (!this._visible || this._stopping) return;
-                    this._lookupPages = torque.pages(error, data);
-                    const passive = this._monitor.passivePage();
-                    if (passive) this._lookupPages.unshift(passive);
-                    this._render(true);
-                });
-            }
-            this._render(true);
+            this._detail = null;
+            this._signals = null;
+            if (this._torque) this._torque = null;
+            else
+                this._torque = this._monitor.passivePage() || [
+                    'Passive steering check',
+                    'No torque member observed',
+                    'Wheel A: ' + this._monitor.count('angle') + ' / B: ' + this._monitor.count('alternate'),
+                    'Angle samples only'
+                ];
+            this._render(false);
         });
         this._bind(C.more, () => {
-            this._stopLookup();
+            this._torque = null;
             if (!this._detail) {
                 this._detail = this._monitor.inputSnapshot();
                 this._signals = this._monitor.snapshot();
@@ -89,7 +98,7 @@ class Crosstown extends OnlineApp {
             this._render(true);
         });
         this._bind(C.reset, () => {
-            this._stopLookup();
+            this._torque = null;
             this._monitor.clearCounts();
             this._detail = null;
             this._signals = null;
@@ -114,10 +123,11 @@ class Crosstown extends OnlineApp {
         return this._pushPage()
             .then(() => this._registerEntryPoint())
             .then(() => {
-                if (foreground) this.registerActive();
+                if (foreground) this._reportActive();
                 return this.initialized();
             })
             .then(() => {
+                this._ready = true;
                 if (this._visible) this._reportVisible();
                 this._render(true);
                 const last = this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid();
@@ -166,6 +176,7 @@ class Crosstown extends OnlineApp {
     }
 
     _reportActive() {
+        if (this._stopping) return;
         Promise.resolve()
             .then(() => this.registerActive())
             .then(() => logger.info('registered active'))
@@ -179,14 +190,14 @@ class Crosstown extends OnlineApp {
         this._visible = visible;
         if (visible) {
             this._observer.open();
-            this._tick = setInterval(() => this._render(false), 250);
+            this._tick = setInterval(() => this._render(false), 500);
         } else {
             clearInterval(this._tick);
-            this._stopLookup();
+            this._torque = null;
             this._observer.close();
             this._detail = false;
             this._signals = null;
-            this._render(true);
+            this._sent = {};
         }
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
@@ -195,18 +206,13 @@ class Crosstown extends OnlineApp {
     }
 
     _reportVisible() {
-        if (!this._initialized || !this._appStatusService) return; // reported once initialized
-        let reports;
-        try {
-            reports = this._visible
-                ? [this.registerActive(), this.registerHmiVisible()]
-                : [this.unregisterHmiVisible()];
-        } catch (err) {
-            reports = [Promise.reject(err)];
-        }
-        reports.forEach((r) =>
-            Promise.resolve(r).catch((err) => logger.warn(`app status report failed: ${err && err.message}`))
-        );
+        if (!this._ready || this._stopping) return; // reported once initialized
+        if (this._visible) this._reportActive();
+        const method = this._visible ? 'registerHmiVisible' : 'unregisterHmiVisible';
+        if (typeof this[method] === 'function')
+            Promise.resolve()
+                .then(() => this[method]())
+                .catch((e) => logger.warn(String(e)));
     }
 
     _open(uuid) {
@@ -232,6 +238,7 @@ class Crosstown extends OnlineApp {
     }
 
     _press(name, handler) {
+        if (!this._visible || this._stopping) return;
         const now = Date.now();
         if (now - (this._lastPress[name] || 0) < PRESS_DEDUPE_MS) return;
         this._lastPress[name] = now;
@@ -243,43 +250,35 @@ class Crosstown extends OnlineApp {
         }
     }
 
-    _stopLookup() {
-        if (this._cancelLookup) this._cancelLookup();
-        this._cancelLookup = null;
-        this._lookupPages = null;
-    }
     _render(force) {
-        const screen = this._lookupPages
-            ? this._lookupPages[0]
-            : this._cancelLookup
-              ? [
-                    'Checking torque names',
-                    'Reading local catalog',
-                    'Leave controls untouched',
-                    'No vehicle commands sent'
-                ]
-              : this._detail;
-        const rows = this._monitor.rows(screen);
+        if (!this._visible || this._stopping) return;
+        const rows = this._monitor.rows(this._torque || this._detail);
+        if (rows[3] === 'No game or cluster output') {
+            // A changing process ID distinguishes a relaunch from a hidden screen.
+            rows[3] = 'Inputs 0.1.3  |  Session ' + process.pid;
+        }
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
             'Reset sample counts',
-            this._lookupPages
-                ? this._lookupPages.length > 1
-                    ? 'Next result'
-                    : 'Back to overview'
-                : this._cancelLookup
-                  ? 'Cancel lookup'
-                  : 'Check steering torque'
+            this._torque ? 'Back to overview' : 'Check steering torque'
         );
         [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque].forEach((id, i) => {
             const comp = this._components[id],
                 line = rows[i];
-            if (!comp || (!force && this._sent[id] === line)) return;
+            if (force) delete this._sent[id];
+            if (!comp || this._pending[id] || this._sent[id] === line) return;
+            this._pending[id] = true;
             this._sent[id] = line;
             Promise.resolve()
-                .then(() => comp.setValue(0, 'Text', line, 'Text'))
+                .then(() => {
+                    if (this._visible && !this._stopping) return comp.setValue(0, 'Text', line, 'Text');
+                    delete this._sent[id];
+                })
                 .catch(() => {
                     delete this._sent[id];
+                })
+                .then(() => {
+                    delete this._pending[id];
                 });
         });
     }

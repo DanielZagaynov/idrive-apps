@@ -71,12 +71,18 @@ class Monitor {
     }
     reset() {
         this.passive = null;
+        this.names = Object.create(null);
         this.samples = Object.create(null);
     }
     observeSteering(key, v) {
         if (!v || typeof v !== 'object') return;
         // Consider numeric members only in our two pre-existing angle notifications.
-        const name = Object.keys(v).find((k) => candidate('SteeringAngle', k) && Number.isFinite(v[k]));
+        // Typed records have a fixed set of members for the life of this proxy.
+        if (this.names[key] === undefined)
+            this.names[key] = Object.keys(v).filter((k) => candidate('SteeringAngle', k));
+        const names = this.names[key];
+        if (!names.length) return;
+        const name = names.find((k) => Number.isFinite(v[k]));
         if (!name) return;
         if (!this.passive) this.passive = { key, name, count: 0, low: v[name], high: v[name] };
         const p = this.passive;
@@ -105,7 +111,7 @@ class Monitor {
     put(key, raw) {
         const t = this.now(),
             v = decode(key, raw);
-        const s = this.samples[key] || (this.samples[key] = { events: [], count: 0, peak: 0 });
+        const s = this.samples[key] || (this.samples[key] = { count: 0, peak: 0, first: 0, used: 0 });
         if (v === null) {
             s.rejected = (s.rejected || 0) + 1;
             // Only record a bounded scalar diagnostic, never entire vehicle messages.
@@ -127,9 +133,17 @@ class Monitor {
         s.t = t;
         if (v === null) return;
         s.count++;
-        s.events = s.events.filter((at) => at > t - 1000 && at <= t).slice(-499);
-        s.events.push(t);
-        s.peak = Math.max(s.peak, s.events.length);
+        // One fixed-size timestamp buffer per input. No copying on every notification.
+        if (key !== 'angle' && key !== 'alternate' && key !== 'gas') return;
+        if (!s.events) s.events = new Float64Array(500);
+        if (s.used && s.events[(s.first + s.used - 1) % 500] > t) s.used = 0;
+        while (s.used && (s.used === 500 || s.events[s.first] <= t - 1000)) {
+            s.first = (s.first + 1) % 500;
+            s.used--;
+        }
+        s.events[(s.first + s.used) % 500] = t;
+        s.used++;
+        s.peak = Math.max(s.peak, s.used);
     }
     value(k) {
         const s = this.samples[k],
@@ -274,6 +288,7 @@ class Observer {
             .then(() => this.sdk.buildTypedProxy(name, '1'))
             .then((p) => {
                 proxy = p;
+                if (typeof p.on === 'function') p.on('error', () => mark('connection error'));
                 return p.init();
             })
             .then(() => proxy.waitUntilAvailable())
@@ -288,9 +303,13 @@ class Observer {
                     const accept = (v) => {
                         if (!this.active) return;
                         revision++;
-                        if (spec[0] === 'angle' || spec[0] === 'alternate')
-                            this.monitor.observeSteering(spec[0], v);
-                        this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);
+                        try {
+                            if (spec[0] === 'angle' || spec[0] === 'alternate')
+                                this.monitor.observeSteering(spec[0], v);
+                            this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);
+                        } catch (e) {
+                            this.monitor.put(spec[0], null);
+                        }
                     };
                     if (typeof a.subscribe === 'function') {
                         links[spec[0]] = 'subscribing';

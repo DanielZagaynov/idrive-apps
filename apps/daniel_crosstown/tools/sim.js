@@ -84,11 +84,16 @@ rhmi.openEntryState = (uuid) => {
 };
 
 /* ---- the oap-sdk stand-in ---- */
+let instance,
+    activeReports = 0,
+    visibleReports = 0,
+    hiddenReports = 0;
 let availability = null;
 let initializedCalled = false;
 class OnlineApp extends EventEmitter {
     constructor() {
         super();
+        instance = this;
         this.rhmiApplication = rhmi;
         this.appDescription = appDescription;
         this.startReason = 'ENTRY_POINT';
@@ -104,7 +109,15 @@ class OnlineApp extends EventEmitter {
     getAppId() {
         return manifest.id;
     }
-    registerActive() {}
+    registerActive() {
+        activeReports++;
+    }
+    registerHmiVisible() {
+        visibleReports++;
+    }
+    unregisterHmiVisible() {
+        hiddenReports++;
+    }
     getLastExecutedEntryPointUuid() {
         return null;
     }
@@ -231,29 +244,38 @@ async function run() {
     expect('crosstownState', 'Text', 'Wheel B: no packets');
     expect('crosstownWheel', 'Text', 'Gas: no packets');
     expect('crosstownGas', 'Text', 'RPM bad 65535 / park brake bad NICHT_CODIERT');
-    const torque = require('../src/torque');
-    torque.lookup = (done) => {
-        setImmediate(() =>
-            done(null, {
-                results: [{ iface: 'de.bmw.chassis.Demo', field: 'test', member: 'driverTorque', mode: 'event' }]
-            })
-        );
-        return () => {};
-    };
     press('crosstownTorque', true);
     await settle();
-    expect('crosstownStatus', 'Text', 'Possible torque 1/1 - event');
-    expect('crosstownGas', 'Text', 'driverTorque');
+    expect('crosstownStatus', 'Text', 'Passive steering check');
+    expect('crosstownState', 'Text', 'No torque member observed');
     press('crosstownTorque');
     await settle();
     expect('crosstownTorque', 'Text', 'Check steering torque');
-    torque.lookup = (done) => {
-        setImmediate(() => done('Access denied'));
-        return () => {};
-    };
-    press('crosstownTorque');
+    instance.emit('appStatusProxyReady');
     await settle();
-    expect('crosstownStatus', 'Text', 'Torque lookup: Access denied');
+    assert(activeReports > 0 && visibleReports > 0);
+    instance.emit('changeVisibility', { visible: false });
+    await settle();
+    assert(!instance._observer.active && hiddenReports === 1);
+    openState.emit('visible', { visible: true });
+    await settle();
+    assert(instance._observer.active);
+    const comp = byName.crosstownGas,
+        original = comp.setValue;
+    let calls = 0,
+        release;
+    comp.setValue = () => {
+        calls++;
+        return new Promise((r) => {
+            release = r;
+        });
+    };
+    for (let i = 0; i < 1000; i++) instance._render(true);
+    await settle();
+    assert.strictEqual(calls, 1);
+    release();
+    comp.setValue = original;
+    await settle();
     openState.emit('visible', { visible: false });
     await new Promise((r) => setTimeout(r, 200));
     assert.deepStrictEqual(problems, []);
