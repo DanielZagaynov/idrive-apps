@@ -42,6 +42,7 @@ const STATES = [
         label(22, 'crosstownWheel', 'Wheel angle: waiting'),
         label(23, 'crosstownGas', 'Accelerator: waiting'),
         button(29, 'crosstownReadings', 'Pedal readings'),
+        button(30, 'crosstownSources', 'Check pedal sources'),
         button(28, 'crosstownPedals', 'Find pedal signals'),
         button(27, 'crosstownInputs', 'Wheel and pedals'),
         button(26, 'crosstownTorque', 'Check steering torque'),

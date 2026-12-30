@@ -1,4 +1,4 @@
-# Crosstown Inputs 0.1.6
+# Crosstown Inputs 0.1.7
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
 
@@ -11,6 +11,14 @@ The first screen shows the actual accelerator angle in raw counts, its raw quali
 **No packets** means no notification has arrived since opening or resetting. **No member** means the notification lacked the expected field. An invalid gas reading such as 4095 is never treated as zero. **Old** means the last message was at least 2.5 seconds old at capture or the clock moved backwards. A raw count within 0 to 4000 still needs a meaningful qualifier and independent confirmation. The virtual value, gradient and message counter on the second screen are raw context only.
 
 The snapshot requires recent zero speed and engine off and refuses known conflicting vehicle states. A missing RPM or parking brake reading still blocks the live overview. This tool cannot confirm that the vehicle is secure. No pedal is mapped to gameplay.
+
+**DSC recent** shows up to six consecutive status changes in order, oldest to newest, including the starting code when it fits. Repeated messages do not fill the list. A missing or unreadable value breaks the sequence. This line replaces the empty qualifier when gas has no packets. When gas is present and DSC changes, look on **More pedal data**. The sequence is cleared by reset or leaving the app.
+
+## Check pedal sources
+
+Select **Check pedal sources** with the same parked conditions and leave the pedals untouched. This reads the local interface definitions for the three fields in the pedal snapshot. **Notify only** means the catalog lists notifications without a separate read operation. **Read + notify** means both are declared. The tester still only subscribes to pedal notifications. A declared read operation does not establish that a current value is available.
+
+The last row looks for an explicit label for the received DSC code in the exact member definition or its referenced type. **No confirmed label** means the lookup could not establish an unambiguous label. The tester never guesses from numeric order. This check stores just the small definitions in memory and does not retain any vehicle samples when the app is hidden. Choose **Back to overview** and reopen the check to compare a new snapshot with the cached definitions.
 
 ## Find pedal signals
 
@@ -63,6 +71,7 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
     node tools/test_controls.js
     node tools/test_pedals.js
     node tools/test_readings.js
+    node tools/test_sources.js
     node tools/test_torque.js
     node tools/sim.js
     node tools/soak.js

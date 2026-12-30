@@ -46,9 +46,15 @@ class PedalReadings {
             return;
         }
         if (key !== 'brakeDsc' && key !== 'brakeA4A') return;
-        const s = this[key] || (this[key] = { packets: 0, changes: 0 });
+        const s = this[key] || (this[key] = { packets: 0, changes: 0, recent: [] });
         const v = read(record, 'statusBrakingDriver');
         if (v != null && s.value != null && v !== s.value) s.changes++;
+        // A missing value breaks the sequence. Repeated messages do not.
+        if (v == null) s.recent.length = 0;
+        else if (v !== s.value) {
+            if (s.recent.length === 6) s.recent.shift();
+            s.recent.push(v);
+        }
         s.value = v;
         s.packets++;
         s.t = this.now();
@@ -79,10 +85,14 @@ class PedalReadings {
             gas && gas.count
                 ? gas.low + ' to ' + gas.high + ' / ' + gas.count + ' in range'
                 : 'no in-range samples';
-        return [
+        const dsc = this.brakeDsc;
+        const recent = dsc ? dsc.recent.map(show) : [];
+        while (recent.length > 1 && recent.join(' > ').length > 45) recent.shift();
+        const history = recent.length ? 'DSC recent: ' + recent.join(' > ') : '';
+        const pages = [
             [
                 gas ? withCount('Gas actual: ' + angle, gas.count + (gas.rejected || 0)) : 'Gas actual: ' + angle,
-                'Gas qualifier: ' + extra('quality'),
+                !gas && history ? history : 'Gas qualifier: ' + extra('quality'),
                 brake('DSC brake', 'brakeDsc'),
                 brake('A4A brake', 'brakeA4A')
             ],
@@ -96,6 +106,8 @@ class PedalReadings {
                     (this.brakeA4A ? this.brakeA4A.packets : 0)
             ]
         ];
+        if (history && gas && dsc.changes > 0) pages[1][3] = history;
+        return pages;
     }
 }
 module.exports = { PedalReadings };

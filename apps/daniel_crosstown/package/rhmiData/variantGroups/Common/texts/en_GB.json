@@ -7,6 +7,7 @@
   "SID_CROSSTOWN_WHEEL_ANGLE_WAITING": "Wheel angle: waiting",
   "SID_CROSSTOWN_ACCELERATOR_WAITING": "Accelerator: waiting",
   "SID_CROSSTOWN_PEDAL_READINGS": "Pedal readings",
+  "SID_CROSSTOWN_CHECK_PEDAL_SOURCES": "Check pedal sources",
   "SID_CROSSTOWN_FIND_PEDAL_SIGNALS": "Find pedal signals",
   "SID_CROSSTOWN_WHEEL_AND_PEDALS": "Wheel and pedals",
   "SID_CROSSTOWN_CHECK_STEERING_TORQUE": "Check steering torque",

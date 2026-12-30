@@ -39,6 +39,10 @@ class Matches {
         this.fields = 0;
         this.known = false;
         this.limit = false;
+        this.sections = ['datatypes', 'interfaces'];
+    }
+    next() {
+        return this.sections.shift();
     }
     add(section, key, o) {
         if (section === 'datatypes') {
@@ -63,8 +67,17 @@ class Matches {
             for (const field of Object.keys(fields)) {
                 const d = fields[field];
                 if (!d) continue;
+                const read = d.getter && d.getter.id;
                 const mode =
-                    cat === 'events' ? 'event' : d.notifier ? 'notify' : d.getter && d.getter.id ? 'read' : null;
+                    cat === 'events'
+                        ? 'event'
+                        : d.notifier
+                          ? read
+                              ? 'read + notify'
+                              : 'notify'
+                          : read
+                            ? 'read'
+                            : null;
                 if (!mode) continue;
                 this.fields++;
                 if (key === 'de.bmw.powertrain.AcceleratorPedal' && field === 'AngleAcceleratorPedal')
@@ -140,7 +153,12 @@ class Filter {
             }
             if (c === '{' || c === '[') {
                 if (this.depth === 1) this.section = this.key;
-                if (this.depth === 2 && this.section === this.target && c === '{') {
+                if (
+                    this.depth === 2 &&
+                    this.section === this.target &&
+                    c === '{' &&
+                    (!this.matches.targets || this.matches.targets.has(this.key))
+                ) {
                     this.record = this.key;
                     this.collect = true;
                     start = i;
@@ -152,11 +170,22 @@ class Filter {
                     const record = this.part + s.slice(start, i + 1);
                     this.records++;
                     if (record.length > 262144) this.matches.limit = true;
-                    else if (this.target === 'interfaces' || /pedal|brak|brems|brk|pedacc/i.test(record))
+                    else if (
+                        this.matches.targets ||
+                        this.target === 'interfaces' ||
+                        /pedal|brak|brems|brk|pedacc/i.test(record)
+                    )
                         this.matches.add(this.target, this.record, JSON.parse(record));
                     this.part = '';
                     start = -1;
                     this.collect = false;
+                    if (this.matches.targets) {
+                        this.matches.targets.delete(this.record);
+                        if (!this.matches.targets.size) {
+                            this.finished = true;
+                            return;
+                        }
+                    }
                 }
                 if (this.depth === 1 && this.section === this.target) {
                     this.finished = true;
@@ -172,8 +201,7 @@ class Filter {
         }
     }
 }
-function lookup(done, open) {
-    const results = new Matches();
+function scan(results, done, open) {
     let stream = null,
         stopped = false,
         timer,
@@ -184,25 +212,24 @@ function lookup(done, open) {
         clearTimeout(timer);
         clearTimeout(delay);
         if (stream) stream.destroy();
-        if (error !== 'cancel')
-            done(
-                error
-                    ? [['Pedal search stopped', error, 'No live signals added', 'Leave controls alone']]
-                    : results.pages()
-            );
+        if (error !== 'cancel') done(error, results);
     }
     function run(section) {
         const reader = new Filter(section, results);
         let complete = false;
-        const file = (stream = open
-            ? open()
-            : fs.createReadStream(FILE, { encoding: 'utf8', highWaterMark: 16384 }));
+        let file;
+        try {
+            file = stream = open ? open() : fs.createReadStream(FILE, { encoding: 'utf8', highWaterMark: 16384 });
+        } catch (e) {
+            return Promise.resolve().then(() => stop('Catalog unavailable'));
+        }
         const finish = () => {
             if (stopped || complete) return;
             complete = true;
             file.destroy();
             if (!reader.finished) return stop('Unexpected catalog format');
-            if (section === 'datatypes') delay = setTimeout(() => run('interfaces'), 5);
+            const next = results.next();
+            if (next) delay = setTimeout(() => run(next), 5);
             else stop();
         };
         file.on('error', () => {
@@ -228,7 +255,19 @@ function lookup(done, open) {
         file.on('end', finish);
     }
     timer = setTimeout(() => stop('Time limit'), 30000);
-    run('datatypes');
+    run(results.next());
     return () => stop('cancel');
 }
-module.exports = { lookup, group, Matches, Filter };
+function lookup(done, open) {
+    return scan(
+        new Matches(),
+        (error, results) =>
+            done(
+                error
+                    ? [['Pedal search stopped', error, 'No live signals added', 'Leave controls alone']]
+                    : results.pages()
+            ),
+        open
+    );
+}
+module.exports = { lookup, scan, group, Matches, Filter };
