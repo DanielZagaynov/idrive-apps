@@ -12,7 +12,7 @@
  *                           itself, marked plateIsRender: tools/check.js fails then)
  *   <theme>/needle.png      the needle, pointing right from its pivot
  *   <theme>/hub_speed.png, hub_rpm.png   the artwork's hub caps, cut from the plate
- *   <theme>/glyphs.json[.gz]  readout characters at the target size, with a shadow
+ *   shared/             fonts, fuel and oil calibration and temperature pointers
  *   <theme>/{native,preview}.png  sample cluster previews for the HMI
  *   gallery.json            pre-rendered type for the centre screen
  *   <theme>/bar_{speed,rpm}.bin    calibrated fill coordinates and stencils
@@ -38,6 +38,7 @@ const { encode } = require('./pngenc.js');
 
 const APP = path.join(__dirname, '..');
 const OUT = path.join(APP, 'package', 'assets');
+const common = require('./shared_assets.js').sharedAssets(OUT);
 const ICON = path.join(APP, 'package', 'rhmiData', 'variantGroups', 'Common', 'images', 'themes_icon.png');
 const argv = process.argv.slice(2);
 const arg = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -164,29 +165,6 @@ function embolden(a, w, h, r) {
     return { w: W, h: H, a: out, grow: R };
 }
 
-function blur(a, w, h, R) {
-    const W = w + 2 * R, H = h + 2 * R;
-    let m = new Float32Array(W * H);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[(y + R) * W + x + R] = a[y * w + x];
-    for (let pass = 0; pass < 2; pass++) {
-        const t = new Float32Array(W * H), u = new Float32Array(W * H);
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-            let s = 0;
-            for (let d = -R; d <= R; d++) { const xx = x + d; if (xx >= 0 && xx < W) s += m[y * W + xx]; }
-            t[y * W + x] = s / (2 * R + 1);
-        }
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-            let s = 0;
-            for (let d = -R; d <= R; d++) { const yy = y + d; if (yy >= 0 && yy < H) s += t[yy * W + x]; }
-            u[y * W + x] = s / (2 * R + 1);
-        }
-        m = u;
-    }
-    const out = Buffer.alloc(W * H);
-    for (let i = 0; i < out.length; i++) out[i] = Math.min(255, Math.round(m[i]));
-    return { w: W, h: H, a: out };
-}
-
 /* The comma Barlow's baked atlas lacks: a round dot with a tail, at the readout's size. */
 function comma(cap) {
     const r = Math.max(1.5, cap * 0.1), tail = cap * 0.2, w = Math.ceil(2 * r + 2), h = Math.ceil(2 * r + tail), SS = 4, a = Buffer.alloc(w * h);
@@ -232,9 +210,7 @@ function font(atlas, def, chars) {
             g = { w: e.w, h: e.h, ox: Math.round(src[4] * kx) - e.grow + b, oy: Math.round(src[5] * k) - e.grow - b,
                 adv: Math.round(src[6] * kx + 2 * bold), a: e.a };
         }
-        const s = blur(g.a, g.w, g.h, R);
-        glyphs[ch] = { w: g.w, h: g.h, ox: g.ox, oy: g.oy, adv: g.adv, a: g.a.toString('base64'),
-            s: { w: s.w, h: s.h, ox: g.ox - R, oy: g.oy - R, a: s.a.toString('base64') } };
+        glyphs[ch] = { w: g.w, h: g.h, ox: g.ox, oy: g.oy, adv: g.adv, a: g.a.toString('base64') };
     }
     return { capHeight: cap, pad: R, shadow: { dx: Math.round(cap * 0.03), dy: Math.max(1, Math.round(cap * 0.05)), alpha: 0.6 }, glyphs };
 }
@@ -399,13 +375,12 @@ function bakeGauge(plate, f, dir, name) {
         img.data.copy(vals, y * w * 4, px(2, x0, y0 + y), px(2, x0 + w, y0 + y));
     }
     writePng(path.join(dir, `${name}_fill.png`), { width: w, height: h, data: fill });
-    writePng(path.join(dir, `${name}_vals.png`), { width: w, height: h, data: vals });
-    const out = Object.assign({}, f, { fill: `${name}_fill.png`, vals: `${name}_vals.png`, x: f.x + x0, y: f.y + y0 });
+    const values = common.save(path.basename(dir), `${name}_vals.png`, encode(w, h, vals));
+    const out = Object.assign({}, f, { fill: `${name}_fill.png`, vals: values, x: f.x + x0, y: f.y + y0 });
     ['note', 'bake', 'supersample', 'framesMeta', 'tint', 'finish'].forEach((k) => delete out[k]);
     if (meta) {
-        fs.copyFileSync(path.join(APP, f.frames), path.join(dir, `${name}_frames.png`));
         const at = (r) => ({ x: r.x - x0, y: r.y - y0, w: r.w, h: r.h, ay: r.ay });   // in the layer
-        out.frames = `${name}_frames.png`;
+        out.frames = common.save(path.basename(dir), `${name}_frames.png`, fs.readFileSync(path.join(APP, f.frames)));
         out.pointer = meta.pointer.map(at);
         out.words = {};
         Object.keys(meta.words).forEach((k) => { out.words[k] = at(meta.words[k]); });
@@ -450,18 +425,13 @@ async function buildTheme(src, atlas) {
     }
     const fonts = {};
     Object.keys(t.readouts).forEach((k) => { fonts[k] = font(atlas, t.readouts[k], CHARS[k]); });
-    // Compress the readout alpha maps on disk. No extra dependency on the head unit.
-    const glyphFile = t.id === 'christmas' ? 'glyphs.json' : 'glyphs.json.gz';
-    const glyphData = JSON.stringify(fonts);
-    fs.writeFileSync(path.join(dir, glyphFile), t.id === 'christmas' ? glyphData : zlib.gzipSync(glyphData,{level:9}));
+    const glyphFile = common.fonts(t.id, fonts);
     const runtime = {
-        id: t.id, name: t.name, plateIsRender, ...(t.id !== 'christmas' ? {glyphFile} : {}), plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
+        id: t.id, name: t.name, plateIsRender, glyphFile, plates: plates.map((p) => ({ file: p.file, x: p.x, y: p.y })),
         speed: t.speed, rpm: t.rpm, hubRadius: t.hubRadius, readouts: t.readouts, level: t.level, fuel, temp,
         needle: Object.assign({}, t.needle, { pivotX: n.pivotX, pivotY: n.pivotY })
     };
-    const json = JSON.stringify(runtime, null, 2);
-    const compact = json.replace(/\[\s+([-\d.]+),\s+([-\d.]+),\s+([-\d.]+)\s+\]/g,'[$1, $2, $3]');
-    fs.writeFileSync(path.join(dir, 'theme.json'), (t.id === 'christmas' ? json : compact) + '\n');
+    fs.writeFileSync(path.join(dir, 'theme.json'), JSON.stringify(runtime) + '\n');
     return { t, plateSrc, plateIsRender };
 }
 

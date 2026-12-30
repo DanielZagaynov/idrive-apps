@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.5.0 keeps the existing selection and settings,
+this directory. Version 0.5.1 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -149,8 +149,19 @@ on other running apps.
 The owner confirmed the previous Christmas Wood build and switching on
 the car, including opening the gallery in 0.4.3. After a reported failure to
 launch 0.4.4, version 0.4.5 restored that page and isolated individual control
-errors from tile registration. Version 0.5.0 retains that layout. Tests use a desktop and a protocol simulator. The
-physical display, actual signal calibration, controller support, warning
+errors from tile registration. The 0.5.x builds keep that layout.
+
+The car rejected the update from 0.4.4 to 0.5.0 with a `maxDiskUsage`
+error and retained 0.4.4. Version 0.5.1 shares the identical calibration
+maps, temperature animation and readout fonts in `assets/shared`. Each
+theme loads only the files it uses. Shadows are built once from the glyph
+masks when loading the theme. The package declares 25 MiB for the app.
+The release check still tests against the older 20 MiB allowance. It
+counts the linked files in 4 KiB blocks and reserves an additional 6 MiB
+for the actual SDK, installation overhead and saved data. This is a test
+margin. Only the car can verify the actual storage charge on update.
+
+Tests use a desktop and a protocol simulator. The physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 
 ## Editing and testing

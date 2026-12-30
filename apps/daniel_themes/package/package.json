@@ -1,11 +1,11 @@
 {
   "name": "daniel_themes",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Cluster themes: a full-cluster artwork with live needles and readouts (iDrive 7, needs Cluster renderer)",
   "private": false,
   "main": "javascript/runner.js",
   "oapAppSettings": {
-    "maxDiskUsage": 20971520,
+    "maxDiskUsage": 26214400,
     "cpuLimit": 30,
     "memoryThresholdKB": 262144,
     "priority": "PRIO_MEDIUM",

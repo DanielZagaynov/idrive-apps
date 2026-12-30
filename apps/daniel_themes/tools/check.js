@@ -215,6 +215,7 @@ const { Bar } = require('../src/bars.js');
 const allowRender = process.argv.indexOf('--allow-render-plate') >= 0;
 const warnings = [];
 const assetsDir = path.join(APP, tree, 'assets');
+const sharedUsed = new Set();
 const themesList = readJson(`${tree}/assets/themes.json`);
 ((themesList && themesList.themes) || []).forEach((th) => {
     const dir = path.join(assetsDir, th.id);
@@ -274,17 +275,24 @@ const themesList = readJson(`${tree}/assets/themes.json`);
             if (!sc || !Array.isArray(sc.points) || sc.points.length < 2) { fail(`theme ${th.id}: ${g} needs at least 2 points`); return; }
             sc.points.forEach((p, i) => { if (i && p[0] <= sc.points[i - 1][0]) fail(`theme ${th.id}: ${g} points must rise (${p[0]})`); });
         });
-        const fonts = t.glyphFile ? JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir,t.glyphFile)))) : readJson(tree+'/assets/'+th.id+'/glyphs.json') || {};
+        for (const p of [t.glyphFile, t.fuel.vals, t.temp.vals, t.temp.frames]) {
+            if (!/^\.\.\/shared\/[a-z0-9_.-]+$/i.test(p)) fail(th.id + ': invalid shared asset ' + p);
+            sharedUsed.add(path.basename(p));
+        }
+        const fonts = JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(dir,t.glyphFile))));
         const need = { speed: '0123456789', gear: 'PRNDSM123456789', rpm: '0123456789,', range: '0123456789-' };
         Object.keys(t.readouts || {}).forEach((k) => {
             const f = fonts[k];
-            if (!f) { fail(`assets/${th.id}/glyphs.json has no ${k}`); return; }
-            for (const ch of need[k] || '') if (!f.glyphs[ch]) fail(`assets/${th.id}/glyphs.json ${k} lacks '${ch}'`);
+            if (!f) { fail(`assets/${th.id}/${t.glyphFile} has no ${k}`); return; }
+            for (const ch of need[k] || '') if (!f.glyphs[ch]) fail(`assets/${th.id}/${t.glyphFile} ${k} lacks '${ch}'`);
             const b = t.readouts[k].box;
             if (!(b && b[0] >= 0 && b[1] >= 0 && b[0] + b[2] <= 1920 && b[1] + b[3] <= 720)) fail(`theme ${th.id}: readout ${k} box is off the cluster`);
         });
     }
 });
+for (const file of fs.readdirSync(path.join(assetsDir, 'shared'))) {
+    if (!sharedUsed.has(file)) fail('Unreferenced shared asset ' + file);
+}
 const gallery = readJson(tree+'/assets/gallery.json') || {};
 const browse = require('zlib').inflateSync(fs.readFileSync(path.join(APP,tree,'assets','browse.bin')));
 if (browse.length !== require('../src/picker.js').BYTES * themesList.themes.length) fail('Incomplete preview cache');
@@ -304,7 +312,9 @@ function bytesOnDisk(dir) {
 }
 const disk=bytesOnDisk(path.join(APP,tree));
 console.log('  Package: '+(disk/1048576).toFixed(2)+' MiB before linking');
-if (disk >= pkg.oapAppSettings.maxDiskUsage) fail('Package exceeds disk budget');
+// Keep the release small enough for cars updating from older versions.
+if (disk > Math.min(pkg.oapAppSettings.maxDiskUsage, 20 * 1048576) - 6 * 1048576)
+    fail('Release leaves less than 6 MiB for linking and installation under the previous disk allowance');
 if (!themesList || !(themesList.themes || []).length) fail('assets/themes.json lists no theme (node tools/build_assets.js)');
 warnings.forEach((w) => console.warn(`WARN ${w}`));
 

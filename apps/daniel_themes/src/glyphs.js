@@ -4,16 +4,51 @@
  * from the glyphs tools/build_assets.js baked for it at its exact size
  * (Barlow SemiBold, OFL): no scaling on the car, only copies and blends.
  *
- * A font file (package/assets/<theme>/glyphs.json) is { <readout>: font },
+ * The shared font file is { <readout>: font },
  * font = { capHeight, shadow: { dx, dy, alpha }, glyphs: { <char>: glyph } },
- * glyph = { w, h, ox, oy, adv, a: base64 alpha, s: { w, h, ox, oy, a } }
- * (ox, oy from the pen at the baseline; s is the blurred shadow).
+ * glyph = { w, h, ox, oy, adv, a: base64 alpha }. The pen is at the baseline.
+ * Old packages may also have a baked shadow (s).
  */
+
+// A font stores each digit once. Regenerate its original soft shadow once
+// during theme load. Two separable box passes match the original bake.
+// A sliding sum keeps work per pixel independent of the blur radius.
+function shadow(g, radius) {
+    const w = g.w + 2 * radius, h = g.h + 2 * radius, diameter = 2 * radius + 1;
+    const src = new Float32Array(w * h), tmp = new Float32Array(w * h);
+    for (let y = 0; y < g.h; y++)
+        src.set(g.a.subarray(y * g.w, (y + 1) * g.w), (y + radius) * w + radius);
+    for (let pass = 0; pass < 2; pass++) {
+        for (let y = 0; y < h; y++) {
+            const line = y * w;
+            let sum = 0;
+            for (let x = 0; x < radius; x++) sum += src[line + x];
+            for (let x = 0; x < w; x++) {
+                if (x + radius < w) sum += src[line + x + radius];
+                if (x > radius) sum -= src[line + x - radius - 1];
+                tmp[line + x] = sum / diameter;
+            }
+        }
+        for (let x = 0; x < w; x++) {
+            let sum = 0;
+            for (let y = 0; y < radius; y++) sum += tmp[y * w + x];
+            for (let y = 0; y < h; y++) {
+                if (y + radius < h) sum += tmp[(y + radius) * w + x];
+                if (y > radius) sum -= tmp[(y - radius - 1) * w + x];
+                src[y * w + x] = sum / diameter;
+            }
+        }
+    }
+    const a = Buffer.allocUnsafe(w * h);
+    for (let i = 0; i < a.length; i++) a[i] = Math.min(255, Math.round(src[i]));
+    return { w, h, ox: g.ox - radius, oy: g.oy - radius, a };
+}
 
 function unpack(font) {
     Object.keys(font.glyphs).forEach((ch) => {
         const g = font.glyphs[ch];
         if (typeof g.a === 'string') g.a = Buffer.from(g.a, 'base64');
+        if (!g.s && font.shadow && font.shadow.alpha > 0 && font.pad) g.s = shadow(g, font.pad);
         if (g.s && typeof g.s.a === 'string') g.s.a = Buffer.from(g.s.a, 'base64');
     });
     return font;
