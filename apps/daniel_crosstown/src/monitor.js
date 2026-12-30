@@ -1,0 +1,239 @@
+'use strict';
+// Pure input observer. No vehicle commands, diagnostics, networking or storage.
+const fields = {
+    'de.bmw.infotainment.vehicle.Vehicle2': { statusCarSpeed2: ['speed', 'speedVehicleCentreOfGravity', true] },
+    'de.bmw.infotainment.vehicle.CDS': {
+        statusEngineSpeed2: ['rpm', 'actualValueRPMEngineCrankshaft', true],
+        statusHandBrake: ['parkBrake', 'statusContactHandBrake', true]
+    },
+    'de.bmw.infrastructure.VehicleInformation': {
+        statusGearboxDrive: ['stage', 'statusActualStageDrive'],
+        DataPowerTrain2: ['selection', 'statusGearSelectionDrive']
+    },
+    'de.bmw.infrastructure.VehicleCondition': { VehicleCondition: ['state', 'statusConditionVehicle'] },
+    'de.bmw.chassis.SteeringAngle': {
+        ActualSteeringAngleDriver: ['angle', 'actualValueSteeringAngleDriver'],
+        actualSteeringAngleDriverNoCRC: ['alternate', 'actualValueSteeringAngleDriver']
+    },
+    'de.bmw.powertrain.AcceleratorPedal': { AngleAcceleratorPedal: ['gas', 'actualValueAngleAcceleratorPedal'] }
+};
+const enums = {
+    stage: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' },
+    selection: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'N', 2: 'R', 3: 'P' },
+    parkBrake: { HANDBREMSE_ANGEZOGEN: 'set', HANDBREMSE_GELOEST: 'off', 2: 'set', 1: 'off' },
+    state: {
+        WOHNEN: 'standby',
+        5: 'standby',
+        FAHREN: 'ready',
+        10: 'ready',
+        1: 'park1',
+        2: 'park2',
+        PARKEN_BN_NIO: 'park1',
+        PARKEN_BN_IO: 'park2',
+        8: 'starting',
+        12: 'stopping',
+        7: 'ignition'
+    }
+};
+function decode(key, x) {
+    if (enums[key]) {
+        if (typeof x !== 'string' && !Number.isInteger(x)) return null;
+        if (key === 'selection' && (/^_[1-9]$/.test(x) || (Number.isInteger(x) && x >= 5 && x <= 13))) return 'D';
+        return Object.prototype.hasOwnProperty.call(enums[key], x) ? enums[key][x] : null;
+    }
+    if (!Number.isInteger(x)) return null;
+    if (key === 'angle' || key === 'alternate') {
+        if (x < -32768 || x > 65535) return null;
+        const signed = x > 32767 ? x - 65536 : x;
+        return Math.abs(signed) <= 20478 ? signed : null;
+    }
+    if (key === 'gas') return x >= 0 && x <= 4000 ? x : null;
+    return x >= 0 && x < 65535 ? x : null;
+}
+class Monitor {
+    constructor(now) {
+        this.now = now || Date.now;
+        this.reset();
+    }
+    reset() {
+        this.samples = Object.create(null);
+    }
+    clearCounts() {
+        ['angle', 'alternate', 'gas'].forEach((k) => {
+            delete this.samples[k];
+        });
+    }
+    put(key, raw) {
+        const t = this.now(),
+            v = decode(key, raw);
+        const s = this.samples[key] || (this.samples[key] = { events: [], count: 0, peak: 0 });
+        s.v = v;
+        s.t = t;
+        if (v === null) return;
+        s.count++;
+        s.events = s.events.filter((at) => at > t - 1000 && at <= t).slice(-499);
+        s.events.push(t);
+        s.peak = Math.max(s.peak, s.events.length);
+    }
+    value(k) {
+        const s = this.samples[k],
+            age = s && this.now() - s.t;
+        return s && age >= 0 && age < 2500 ? s.v : null;
+    }
+    // This is a static receipt summary, never a driving or game permission.
+    snapshot() {
+        const seen = (k) =>
+            !this.samples[k]
+                ? 'none'
+                : this.samples[k].v === null
+                  ? 'invalid'
+                  : this.value(k) === null
+                    ? 'old'
+                    : 'seen';
+        return [
+            'Snapshot: speed ' + seen('speed') + ' / RPM ' + seen('rpm'),
+            'State ' + seen('state') + ' / park brake ' + seen('parkBrake'),
+            'Gear A ' + seen('stage') + ' / B ' + seen('selection'),
+            'Wheel ' + (this.count('angle') + this.count('alternate')) + ' / gas ' + this.count('gas') + ' samples'
+        ];
+    }
+    rows(detail) {
+        const read = (k) => this.value(k);
+        const speed = read('speed'),
+            rpm = read('rpm'),
+            brake = read('parkBrake'),
+            state = read('state');
+        const gears = ['stage', 'selection']
+            .filter((k) => this.samples[k] && this.now() - this.samples[k].t < 2500)
+            .map(read);
+        const gear = gears.length && gears.every((g) => g === gears[0]) ? gears[0] : null;
+        const summary =
+            'Gear ' + (gear || '?') + '   |   Park brake ' + (brake || '?') + '   |   ' + (state || 'State ?');
+        const status =
+            speed === null
+                ? 'Waiting for speed'
+                : speed !== 0
+                  ? 'Motion detected - inputs hidden'
+                  : rpm === null
+                    ? 'Waiting for engine speed'
+                    : rpm !== 0
+                      ? 'Engine speed above zero'
+                      : gear !== 'P'
+                        ? 'Park unconfirmed'
+                        : brake !== 'set'
+                          ? 'Parking brake unconfirmed'
+                          : state !== 'standby'
+                            ? 'Standby unconfirmed'
+                            : 'Standby observed - read only';
+        if (
+            detail &&
+            (speed === null || speed === 0) &&
+            (rpm === null || rpm === 0) &&
+            gears.every((g) => g === null || g === 'P') &&
+            (!state || state === 'standby') &&
+            brake !== 'off'
+        ) {
+            return detail;
+        }
+        if (speed !== 0 || rpm !== 0 || gear !== 'P' || brake !== 'set' || state !== 'standby') {
+            return [status, summary, 'Live inputs hidden', 'No game or cluster output'];
+        }
+
+        const angle = read('angle') !== null || !this.samples.alternate ? 'angle' : 'alternate';
+        const line = (name, k) => {
+            const s = this.samples[k],
+                val = read(k);
+            if (!s) return name + ': waiting';
+            return (
+                name +
+                ': ' +
+                (val === null ? (s.v === null ? 'invalid' : 'stale') : val + ' raw') +
+                '   |   peak ' +
+                s.peak +
+                '/s'
+            );
+        };
+        return [status, summary, line('Wheel', angle), line('Accelerator', 'gas')];
+    }
+    count(k) {
+        return this.samples[k] ? this.samples[k].count : 0;
+    }
+}
+// Subscribe once per app process. Ignore hidden-page notifications and late reads.
+class Observer {
+    constructor(sdk, monitor) {
+        this.sdk = sdk;
+        this.monitor = monitor;
+        this.generation = 0;
+        this.readers = [];
+    }
+    open() {
+        if (this.active) return;
+        this.active = true;
+        if (!this.started) {
+            this.started = true;
+            Object.keys(fields).forEach((name) => this.connect(name));
+        }
+        this.poll();
+        this.timer = setInterval(() => this.poll(), 1000);
+    }
+    close() {
+        this.active = false;
+        this.generation++;
+        clearInterval(this.timer);
+        this.monitor.reset();
+    }
+    connect(name) {
+        let proxy;
+        Promise.resolve()
+            .then(() => this.sdk.buildTypedProxy(name, '1'))
+            .then((p) => {
+                proxy = p;
+                return p.init();
+            })
+            .then(() => proxy.waitUntilAvailable())
+            .then(() =>
+                Object.keys(fields[name]).forEach((f) => {
+                    const a = proxy[f],
+                        spec = fields[name][f];
+                    if (!a) return;
+                    let revision = 0,
+                        busy = false;
+                    const accept = (v) => {
+                        if (!this.active) return;
+                        revision++;
+                        this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);
+                    };
+                    if (typeof a.subscribe === 'function')
+                        Promise.resolve()
+                            .then(() => a.subscribe(accept))
+                            .catch(() => {});
+                    if (!spec[2] || typeof a.getValue !== 'function') return;
+                    const read = () => {
+                        if (busy || !this.active) return;
+                        busy = true;
+                        const gen = this.generation,
+                            before = revision,
+                            at = Date.now();
+                        Promise.resolve()
+                            .then(() => a.getValue())
+                            .then((v) => {
+                                if (gen === this.generation && before === revision && Date.now() - at < 1000)
+                                    accept(v);
+                            })
+                            .catch(() => {})
+                            .then(() => {
+                                busy = false;
+                            });
+                    };
+                    this.readers.push(read);
+                    read();
+                })
+            )
+            .catch(() => {});
+    }
+    poll() {
+        this.readers.forEach((read) => read());
+    }
+}
+module.exports = { Monitor, Observer, fields, decode };

@@ -1,0 +1,11 @@
+{
+  "SID_TEMP_EMPTY": "",
+  "SID_CROSSTOWN_TITLE": "Crosstown Inputs",
+  "SID_CROSSTOWN_CROSSTOWN_INPUTS": "Crosstown Inputs",
+  "SID_CROSSTOWN_READ_ONLY_USE_IN_PARK_WITH_ENGINE_OFF": "Read only - use in Park with engine off",
+  "SID_CROSSTOWN_WAITING_FOR_VEHICLE_DATA": "Waiting for vehicle data",
+  "SID_CROSSTOWN_WHEEL_ANGLE_WAITING": "Wheel angle: waiting",
+  "SID_CROSSTOWN_ACCELERATOR_WAITING": "Accelerator: waiting",
+  "SID_CROSSTOWN_SIGNAL_SNAPSHOT": "Signal snapshot",
+  "SID_CROSSTOWN_RESET_SAMPLE_COUNTS": "Reset sample counts"
+}

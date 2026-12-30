@@ -1,0 +1,226 @@
+'use strict';
+// Exercise the actual ID7 screen and entry point with a local mock SDK.
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const EventEmitter = require('events');
+const Module = require('module');
+
+const APP = path.join(__dirname, '..');
+const hmiArg = 'ID7';
+const manifest = JSON.parse(fs.readFileSync(path.join(APP, 'mgu-app.json'), 'utf8'));
+const pkgDir = path.join(APP, manifest.tree);
+const appDescription = JSON.parse(fs.readFileSync(path.join(pkgDir, 'rhmiData', 'application.json'), 'utf8'));
+const ui = JSON.parse(
+    fs.readFileSync(path.join(pkgDir, 'rhmiData', 'uiDescriptions', hmiArg, 'uiDescription.json'), 'utf8')
+);
+const texts = JSON.parse(
+    fs.readFileSync(path.join(pkgDir, 'rhmiData', 'variantGroups', 'Common', 'texts', 'en_GB.json'), 'utf8')
+);
+
+const problems = [];
+const log = [];
+const logger = {
+    info: (m) => log.push(`info  ${m}`),
+    warn: (m) => {
+        log.push(`warn  ${m}`);
+        problems.push(m);
+    },
+    error: (m) => {
+        log.push(`error ${m}`);
+        problems.push(m);
+    },
+    debug: () => {}
+};
+
+/* ---- the HMI stand-in ---- */
+const byName = {};
+const shown = {}; // component name -> { cell: text }
+Object.keys(ui.containers).forEach((cid) => {
+    const c = ui.containers[cid];
+    const state = new EventEmitter();
+    state.updateResources = () => Promise.resolve();
+    state.getId = () => Number(cid);
+    state.name = c.name;
+    byName[c.name] = state;
+    Object.keys(c.components).forEach((id) => {
+        const desc = c.components[id];
+        const comp = new EventEmitter();
+        const row = desc.rows[0] || {};
+        comp.getId = () => Number(id);
+        shown[desc.name] = {};
+        Object.keys(row).forEach((cell) => {
+            const v = row[cell];
+            if (v.type === 'StringId') shown[desc.name][cell] = texts[v.value];
+            else if (v.type === 'Text') shown[desc.name][cell] = v.value;
+        });
+        comp.setValue = (r, cell, value) => {
+            if (r !== 0) return Promise.reject(new Error(`row ${r}: the component has one row`));
+            if (!Object.prototype.hasOwnProperty.call(row, cell)) {
+                return Promise.reject(new Error(`${desc.name} (${desc.type}) has no cell ${cell} on ${hmiArg}`));
+            }
+            shown[desc.name][cell] = value;
+            return Promise.resolve();
+        };
+        comp.setProperty = () => Promise.resolve();
+        byName[desc.name] = comp;
+    });
+});
+
+const rhmi = new EventEmitter();
+let openState = null;
+const entryStates = {};
+rhmi.getByName = (name) => byName[name] || null;
+rhmi.mapEntryState = (uuid, state) => {
+    entryStates[uuid] = state;
+    return Promise.resolve();
+};
+rhmi.openEntryState = (uuid) => {
+    const state = entryStates[uuid];
+    if (!state) return Promise.reject(new Error(`no state mapped to entry point ${uuid}`));
+    openState = state;
+    state.emit('visible', { visible: true });
+    return Promise.resolve();
+};
+
+/* ---- the oap-sdk stand-in ---- */
+let availability = null;
+let initializedCalled = false;
+class OnlineApp extends EventEmitter {
+    constructor() {
+        super();
+        this.rhmiApplication = rhmi;
+        this.appDescription = appDescription;
+        this.startReason = 'ENTRY_POINT';
+    }
+    start() {
+        setImmediate(() => this.emit('initialized'));
+        return Promise.resolve();
+    }
+    initialized() {
+        initializedCalled = true;
+        return Promise.resolve();
+    }
+    getAppId() {
+        return manifest.id;
+    }
+    registerActive() {}
+    getLastExecutedEntryPointUuid() {
+        return null;
+    }
+    destroyBundles() {
+        return Promise.resolve();
+    }
+    getEntryPoints() {
+        return appDescription.application.entryPoints.map((d) => ({
+            getDescription: () => d,
+            init: () => Promise.resolve(),
+            setAvailability: (s) => {
+                availability = s;
+                return Promise.resolve();
+            }
+        }));
+    }
+}
+const { fields } = require('../src/monitor');
+const sinks = {};
+const sdk = {
+    buildTypedProxy(name, instance) {
+        assert.strictEqual(instance, '1');
+        const p = { init: () => Promise.resolve(), waitUntilAvailable: () => Promise.resolve() };
+        Object.keys(fields[name]).forEach((field) => {
+            const attr = fields[name][field];
+            p[field] = {
+                subscribe: (fn) => {
+                    sinks[attr[0]] = (x) => fn({ [attr[1]]: x });
+                }
+            };
+            if (attr[2]) p[field].getValue = () => Promise.resolve({ [attr[1]]: attr[0] === 'parkBrake' ? 2 : 0 });
+        });
+        return p;
+    }
+};
+const stubs = {
+    'oap-sdk/src/someip/someipBuilders': sdk,
+    'oap-sdk/src/core/OnlineApp.js': OnlineApp,
+    'oap-sdk/src/logging/logging': { getSDKLogger: () => logger }
+};
+const load = Module._load;
+Module._load = function (request) {
+    if (Object.prototype.hasOwnProperty.call(stubs, request)) return stubs[request];
+    if (/^oap-sdk/.test(request)) throw new Error(`sim.js has no stand-in for ${request}: add it to stubs`);
+    return load.apply(this, arguments);
+};
+let now = 1e6;
+Date.now = () => now;
+
+/* ---- the run ---- */
+const settle = () => new Promise((r) => setTimeout(r, 10));
+const page = (title) => {
+    const lines = [];
+    Object.keys(ui.containers).forEach((cid) => {
+        const c = ui.containers[cid];
+        if (!openState || c.name !== openState.name) return;
+        Object.keys(c.components).forEach((id) => {
+            const d = c.components[id];
+            if (d.properties.Visible && d.properties.Visible.value === 0) return;
+            const cells = shown[d.name];
+            const t = cells.Text !== undefined ? cells.Text : cells.PrimaryText;
+            lines.push(`    ${d.type.padEnd(7)} ${d.name.padEnd(28)} ${JSON.stringify(t)}`);
+        });
+    });
+    console.log(`  ${title}\n${lines.join('\n')}`);
+};
+const press = (name, twice) => {
+    now += 1000;
+    byName[name].emit('action', { row: 0 });
+    if (twice) rhmi.emit('userEvent', { eventType: 'ACTION', sourceId: byName[name].getId(), parameterMap: {} });
+};
+const expect = (name, cell, want) => {
+    const got = shown[name] && shown[name][cell];
+    if (got !== want) problems.push(`${name}.${cell} is ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+};
+async function run() {
+    require(path.join(APP, manifest.modules[0]));
+    await settle();
+    assert(initializedCalled);
+    assert.strictEqual(availability, 'ENABLED');
+    await rhmi.openEntryState(appDescription.application.entryPoints[0].uuid);
+    await settle();
+    assert.strictEqual(Object.keys(sinks).length, 9);
+    sinks.stage('P');
+    sinks.state('WOHNEN');
+    sinks.angle(65530);
+    sinks.gas(800);
+    rhmi.emit('restoreHmi');
+    await settle();
+    page('Simulated standby');
+    expect('crosstownWheel', 'Text', 'Wheel: -6 raw   |   peak 1/s');
+    expect('crosstownGas', 'Text', 'Accelerator: 800 raw   |   peak 1/s');
+    press('crosstownMore', true);
+    await settle();
+    expect('crosstownGas', 'Text', 'Wheel 1 / gas 1 samples');
+    sinks.gas(700);
+    rhmi.emit('restoreHmi');
+    await settle();
+    expect('crosstownGas', 'Text', 'Wheel 1 / gas 1 samples');
+    press('crosstownReset');
+    await settle();
+    expect('crosstownGas', 'Text', 'Accelerator: waiting');
+    sinks.state(10);
+    rhmi.emit('restoreHmi');
+    await settle();
+    expect('crosstownWheel', 'Text', 'Live inputs hidden');
+    now += 3000;
+    rhmi.emit('restoreHmi');
+    await settle();
+    expect('crosstownStatus', 'Text', 'Waiting for speed');
+    openState.emit('visible', { visible: false });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepStrictEqual(problems, []);
+    console.log('ID7 UI, duplicate action, reset, ready, stale and hide checks passed');
+}
+run().catch((e) => {
+    console.error(e);
+    process.exit(1);
+});
