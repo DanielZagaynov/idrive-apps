@@ -1,6 +1,14 @@
-# Crosstown Inputs 0.1.4
+# Crosstown Inputs 0.1.5
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
+
+## Find pedal signals
+
+Version 0.1.5 adds an optional local name search. While secured in Park, with the parking brake set, drive-ready off and the engine off, leave both pedals untouched. Select **Find pedal signals**, wait for the summary and use **Next pedal signal** to review candidates. If the app has no fresh zero-speed and engine-off readings it stops or waits. Do not start the engine to obtain data.
+
+The names come from the head unit's interface metadata. The search checks readable fields, events and directly referenced member names. It does not contact the brake or engine controllers. A brake light, pressure or switch match is listed separately as a **Brake proxy**. It cannot establish foot-pedal travel. Names are leads only. A result of zero can miss abbreviations and nested types. The gas reference is a cross-check for the existing accelerator subscription. No live control is enabled by a match.
+
+The search runs only when selected, using two throttled passes in 16 KiB chunks and bounded name lists. It cancels on hide, when switching checks or after 30 seconds. The summary is cached in memory for the current process. The original full graph analysis remains desktop only.
 
 ## Wheel and pedals
 
@@ -43,6 +51,7 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
 
     node tools/test.js
     node tools/test_controls.js
+    node tools/test_pedals.js
     node tools/test_torque.js
     node tools/sim.js
     node tools/soak.js

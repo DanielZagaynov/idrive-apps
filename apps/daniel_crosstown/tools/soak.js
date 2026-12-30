@@ -7,7 +7,10 @@ const fs = require('fs'),
     path = require('path');
 app.modules.forEach((file) => {
     const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-    assert(!/createReadStream|someip-interfaces\.json|readFileSync/.test(code));
+    if (file === 'src/pedals.js') {
+        assert(!code.includes('readFileSync') && !code.includes('new Index('));
+        assert(/highWaterMark:\s*16384/.test(code));
+    } else assert(!/createReadStream|someip-interfaces\.json|readFileSync/.test(code));
 });
 let t = 100000;
 const m = new Monitor(() => t);

@@ -198,6 +198,28 @@
               }
             }
           ]
+        },
+        "28": {
+          "type": "button",
+          "name": "crosstownPedals",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_CROSSTOWN_FIND_PEDAL_SIGNALS",
+                "type": "StringId"
+              }
+            }
+          ]
         }
       }
     }

@@ -271,6 +271,50 @@ async function run() {
     press('crosstownInputs');
     await settle();
     expect('crosstownInputs', 'Text', 'Wheel and pedals');
+    const pedals = require('../src/pedals');
+    let checks = 0;
+    pedals.lookup = (cb) => {
+        checks++;
+        const handle = setImmediate(() =>
+            cb([
+                ['Pedal names / 2 entries', 'Foot brake: 1 / Gas: 1', 'Other brake: 0', 'Known gas field found'],
+                ['Foot brake / notify', 'Example', 'Demo', 'Unverified']
+            ])
+        );
+        return () => clearImmediate(handle);
+    };
+    sinks.speed(0);
+    sinks.engine(0);
+    sinks.state(5);
+    sinks.selection(3);
+    press('crosstownPedals', true);
+    await settle();
+    expect('crosstownState', 'Text', 'Foot brake: 1 / Gas: 1');
+    press('crosstownPedals');
+    await settle();
+    expect('crosstownWheel', 'Text', 'Demo');
+    press('crosstownPedals');
+    await settle();
+    press('crosstownPedals');
+    await settle();
+    assert.strictEqual(checks, 1);
+    press('crosstownReset');
+    await settle();
+    instance._pedalCache = null;
+    let cancelled = 0;
+    pedals.lookup = () => () => {
+        cancelled++;
+    };
+    sinks.speed(0);
+    sinks.engine(0);
+    press('crosstownPedals');
+    await settle();
+    sinks.speed(2);
+    instance._render(false);
+    await settle();
+    assert.strictEqual(cancelled, 1);
+    press('crosstownReset');
+    await settle();
     instance.emit('appStatusProxyReady');
     await settle();
     assert(activeReports > 0 && visibleReports > 0);

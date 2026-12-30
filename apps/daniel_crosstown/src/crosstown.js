@@ -4,6 +4,7 @@ const logging = require('oap-sdk/src/logging/logging');
 const sdk = require('oap-sdk/src/someip/someipBuilders');
 const { Monitor, Observer } = require('./monitor.js');
 
+const pedals = require('./pedals.js');
 const logger = logging.getSDKLogger();
 const MAIN = 'ST_Crosstown_Main';
 const C = {
@@ -11,6 +12,7 @@ const C = {
     state: 'crosstownState',
     wheel: 'crosstownWheel',
     gas: 'crosstownGas',
+    pedals: 'crosstownPedals',
     inputs: 'crosstownInputs',
     torque: 'crosstownTorque',
     more: 'crosstownMore',
@@ -55,6 +57,7 @@ class Crosstown extends OnlineApp {
             clearInterval(this._tick);
             this._torque = null;
             this._inputs = null;
+            this._endPedals();
             this._observer.close();
             Promise.resolve()
                 .then(() => this.destroyBundles())
@@ -75,7 +78,37 @@ class Crosstown extends OnlineApp {
             this._components[name] = rhmi.getByName(name);
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
+        this._bind(C.pedals, () => {
+            if (this._pedalPages) {
+                this._pedalPages.shift();
+                if (!this._pedalPages.length) this._endPedals();
+            } else if (this._pedalCancel) this._endPedals();
+            else {
+                this._inputs = this._detail = this._signals = this._torque = null;
+                if (this._pedalCache) this._pedalPages = this._pedalCache.slice();
+                else if (this._monitor.value('speed') !== 0 || this._monitor.value('engine') !== 'off') {
+                    this._pedalPages = [
+                        [
+                            'Wait for stationary standby',
+                            'Speed zero and engine off',
+                            'No pedal action needed',
+                            'Try again when confirmed'
+                        ]
+                    ];
+                } else {
+                    this._pedalCancel = pedals.lookup((pages) => {
+                        this._pedalCancel = null;
+                        if (!this._visible || this._stopping) return;
+                        if (pages[0][0].startsWith('Pedal names')) this._pedalCache = pages.slice();
+                        this._pedalPages = pages;
+                        this._render(false);
+                    });
+                }
+            }
+            this._render(false);
+        });
         this._bind(C.inputs, () => {
+            this._endPedals();
             this._detail = null;
             this._signals = null;
             this._torque = null;
@@ -87,6 +120,7 @@ class Crosstown extends OnlineApp {
             this._render(false);
         });
         this._bind(C.torque, () => {
+            this._endPedals();
             this._inputs = null;
             this._detail = null;
             this._signals = null;
@@ -101,6 +135,7 @@ class Crosstown extends OnlineApp {
             this._render(false);
         });
         this._bind(C.more, () => {
+            this._endPedals();
             this._inputs = null;
             this._torque = null;
             if (!this._detail) {
@@ -113,6 +148,7 @@ class Crosstown extends OnlineApp {
             this._render(true);
         });
         this._bind(C.reset, () => {
+            this._endPedals();
             this._inputs = null;
             this._torque = null;
             this._monitor.clearCounts();
@@ -211,6 +247,7 @@ class Crosstown extends OnlineApp {
             clearInterval(this._tick);
             this._torque = null;
             this._inputs = null;
+            this._endPedals();
             this._observer.close();
             this._detail = false;
             this._signals = null;
@@ -267,12 +304,33 @@ class Crosstown extends OnlineApp {
         }
     }
 
+    _endPedals() {
+        if (this._pedalCancel) this._pedalCancel();
+        this._pedalCancel = null;
+        this._pedalPages = null;
+    }
     _render(force) {
         if (!this._visible || this._stopping) return;
-        const rows = this._monitor.rows(this._inputs ? this._inputs[0] : this._torque || this._detail);
+        if (this._pedalCancel && (this._monitor.value('speed') !== 0 || this._monitor.value('engine') !== 'off')) {
+            this._endPedals();
+            this._pedalPages = [
+                [
+                    'Pedal search stopped',
+                    'Stationary status lost',
+                    'Leave pedals untouched',
+                    'No live signals added'
+                ]
+            ];
+        }
+        const screen = this._pedalCancel
+            ? ['Checking pedal names', 'Reading local metadata', 'Leave pedals untouched', 'Read only']
+            : this._pedalPages && this._pedalPages[0];
+        const rows = this._monitor.rows(
+            screen ? screen : this._inputs ? this._inputs[0] : this._torque || this._detail
+        );
         if (rows[3] === 'No game or cluster output') {
             // A changing process ID distinguishes a relaunch from a hidden screen.
-            rows[3] = 'Inputs 0.1.4  |  Session ' + process.pid;
+            rows[3] = 'Inputs 0.1.5  |  Session ' + process.pid;
         }
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
@@ -284,9 +342,16 @@ class Crosstown extends OnlineApp {
                         ? 'Pedal details'
                         : 'Next signal'
                     : 'Back to overview'
-                : 'Wheel and pedals'
+                : 'Wheel and pedals',
+            this._pedalCancel
+                ? 'Cancel search'
+                : this._pedalPages
+                  ? this._pedalPages.length > 1
+                      ? 'Next pedal signal'
+                      : 'Back to overview'
+                  : 'Find pedal signals'
         );
-        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque, C.inputs].forEach((id, i) => {
+        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque, C.inputs, C.pedals].forEach((id, i) => {
             const comp = this._components[id],
                 line = rows[i];
             if (force) delete this._sent[id];
