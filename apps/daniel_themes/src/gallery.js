@@ -12,13 +12,14 @@ const { RenderClient, imageOp } = require('./mgu_render_client.js');
 const W = 1600,
     H = 570;
 const BUTTONS = [
-    { x: 621, w: 358, name: 'apply' },
-    { x: 305, w: 280, name: 'toggle' },
-    { x: 1015, w: 280, name: 'glow' }
+    { x: 120, w: 280, name: 'toggle' },
+    { x: 436, w: 382, name: 'apply' },
+    { x: 854, w: 280, name: 'glow' },
+    { x: 1170, w: 310, name: 'wheelMenu' }
 ];
 const wrap = (v, n) => ((v % n) + n) % n;
 const packed = (hex, alpha) => (parseInt(hex.slice(1), 16) * 256 + alpha) >>> 0;
-const keys = ['toggle', 'apply', 'glow'];
+const keys = BUTTONS.map(b => b.name);
 const control = (n) => n === 1 || n === 2;
 
 /* Recorded image and shape ops, consumed by RenderClient.frame. Text is
@@ -149,17 +150,17 @@ function draw(bank, state, offset) {
         f.box(x - (i === idx ? 9 : 4), 441, i === idx ? 18 : 8, 8, 4, i === idx ? packed(color, 255) : 0x425166ff);
     });
     for (const b of BUTTONS) {
-        const on = b.name === 'toggle' ? state.enabled : state.glow;
+        const on = b.name === 'toggle' ? state.enabled : state[b.name];
         const apply = b.name === 'apply',
             focused = state.focus === b.name;
         if (focused) f.box(b.x - 3, 473, b.w + 6, 78, 18, packed(color, 255));
         f.box(b.x, 476, b.w, 72, 15, focused ? 0x192b3fff : 0x101d2bff);
         if (apply) {
-            f.text(selected && state.status !== 'failed' ? (state.enabled ? 'current' : 'enable') : 'apply', 800, 512);
+            f.text(selected && state.status !== 'failed' ? (state.enabled ? 'current' : 'enable') : 'apply', b.x + b.w/2, 512);
         } else {
-            f.text(b.name, b.x + 95, 512);
-            f.box(b.x + 181, 494, 70, 36, 18, on ? packed(color, 255) : 0x445363ff);
-            f.box(b.x + (on ? 219 : 185), 498, 28, 28, 14, on ? 0x0b111aff : 0xe2e8f1ff);
+            f.text(b.name, b.x + (b.w - 90)/2, 512);
+            f.box(b.x + b.w - 99, 494, 70, 36, 18, on ? packed(color, 255) : 0x445363ff);
+            f.box(b.x + b.w - (on ? 61 : 95), 498, 28, 28, 14, on ? 0x0b111aff : 0xe2e8f1ff);
         }
     }
     if (state.help) {
@@ -168,7 +169,8 @@ function draw(bank, state, offset) {
         f.box(254, 109, 1092, 401, 21, 0x101e2dff);
         f.text('wheelTitle',800,160);
         f.text(state.wheelStatus || 'wheelRenderer',800,210,1.23);
-        const rows = state.wheelStatus === 'wheel' ? ['wheelUse1','wheelUse2','wheelUse3'] :
+        const rows = state.wheelStatus === 'wheelDisabled' ? ['wheelHow','wheelUse2','wheelUse3'] :
+            state.wheelStatus === 'wheel' ? ['wheelUse1','wheelUse2','wheelUse3'] :
             ['wheelSource','wheelTools','wheelRestart'];
         rows.forEach((k,i) => f.text(k,800,271+i*46));
         f.box(584,418,432,64,15,0x263d53ff);
@@ -316,7 +318,7 @@ class Gallery {
     turn(steps) {
         if (this.focus === 'apply') this.act('browse', steps);
         else {
-            this.focus = keys[wrap(keys.indexOf(this.focus) + Math.sign(steps), 3)];
+            this.focus = keys[wrap(keys.indexOf(this.focus) + Math.sign(steps), keys.length)];
             this.paint();
         }
     }
@@ -346,7 +348,8 @@ class Gallery {
         const d = dir(e.tilt);
         if (!d || (prev && d === dir(prev.tilt))) return;
         if (d === 'up' || d === 'down') {
-            this.focus = d === 'up' ? 'apply' : this.focus === 'toggle' ? 'glow' : 'toggle';
+            const next={apply:'toggle',toggle:'glow',glow:'wheelMenu',wheelMenu:'apply'};
+            this.focus = d === 'up' ? 'apply' : next[this.focus] || 'toggle';
             this.paint();
         } else this.turn(d === 'right' ? 1 : -1);
     }

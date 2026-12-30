@@ -193,6 +193,28 @@
               }
             }
           ]
+        },
+        "28": {
+          "type": "button",
+          "name": "themesWheel",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_THEMES_WHEEL_MENU_OFF_BMW_MEDIA",
+                "type": "StringId"
+              }
+            }
+          ]
         }
       }
     }

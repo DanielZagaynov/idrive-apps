@@ -88,8 +88,10 @@ async function gallery() {
     label('apply', 'Apply theme');
     label('toggle', 'Cluster');
     label('glow', 'Glow');
+    label('wheelMenu','Wheel menu',25);
     label('wheel', 'Wheel menu ready', 22, '#8bf0cd', 'bold');
     const wheelText = {
+        wheelDisabled:'BMW media controls',
         wheelRenderer:'GPU renderer needed', wheelGate:'Update Controller gate',
         wheelSignals:'No wheel connection', wheelNoHold:'BMW has the controls',
         wheelGear:'Waiting for gear', wheelWait:'Wheel connecting',
@@ -97,9 +99,10 @@ async function gallery() {
     };
     for(const key in wheelText) label(key,wheelText[key],22,'#ffbd83','normal');
     label('wheelTitle','Steering wheel menu',36);
+    label('wheelHow','Turn on Wheel menu to use the list button in Park.',26,'#cfdaeb','normal');
     label('wheelUse1','Press the three-line list button to open or cancel.',26,'#cfdaeb','normal');
     label('wheelUse2','Roll to browse. Press the roller to apply the theme.',26,'#cfdaeb','normal');
-    label('wheelUse3','These controls return to BMW when you leave this page.',25,'#afc0d8','normal');
+    label('wheelUse3','Works outside this app in Park. Switch off to restore BMW media.',25,'#afc0d8','normal');
     label('wheelSource','MGU Store source    cauliflowermossgrape/idrive7-apps',25,'#cfdaeb','normal');
     label('wheelTools','GPU renderer 2.1.20+   and   Controller gate 1.3.0+',26,'#cfdaeb','bold');
     label('wheelRestart','Restart iDrive after updates. Open Cluster Themes in Park.',25,'#afc0d8','normal');
@@ -107,10 +110,18 @@ async function gallery() {
     fs.writeFileSync(path.join(assets, 'gallery.json'), JSON.stringify(labels));
     const bank = new Pictures(assets);
     for (const [index, t] of themes.entries()) {
-        const state = { themes, index, active: 'christmas', enabled: true, glow: true, status: 'live', focus: 'apply' };
+        const state = { themes, index, active: 'christmas', enabled: true, glow: true, status: 'live', focus: 'apply',
+            wheelMenu:false, wheelStatus:'wheelDisabled' };
         const canvas = raster(draw(bank, state, 0).words(), bank);
         const png = canvas.toBuffer('image/png');
-        if (index === 1) fs.writeFileSync(path.join(out, 'gallery.png'), png);
+        if (index === 1) {
+            fs.writeFileSync(path.join(out, 'gallery.png'), png);
+            for(const wheelStatus of ['wheel','wheelRenderer']){
+                const view=Object.assign({},state,{wheelMenu:true,wheelStatus,focus:'wheelMenu',help:wheelStatus!=='wheel'});
+                fs.writeFileSync(path.join(out,wheelStatus+'.png'),raster(draw(bank,view,0).words(),bank).toBuffer('image/png'));
+            }
+        }
+        if (process.argv.indexOf('--labels') >= 0) continue;
         await sharp(png)
             .extract({ left: 0, top: 80, width: W, height: 378 })
             .resize(960, 227)

@@ -74,6 +74,20 @@ picker.warm(assets,list,err=>{
         const saved=picker.cached(assets,t.id);
         assert(saved && saved.preview.opaque && saved.preview.data.length===picker.CARD_W*picker.CARD_H*4);
     }
-    picker.cool();
-    assert(!picker.cached(assets,list[0].id));
+    const checkMenus=()=>{
+        assert(!picker.cached(assets,list[0].id));
+        const read=fs.readFileSync;
+        try {
+            fs.readFileSync=()=>{throw new Error('A hidden wheel turn read from disk');};
+            list.forEach((t,i)=>assert(picker.picture(assets,list,i,state.active).equals(originals[i])));
+        } finally { fs.readFileSync=read; }
+        picker.cool();
+    };
+    picker.cool(true);
+    checkMenus();
+    picker.warmList(assets,list,e=>{
+        if(e)throw e;
+        checkMenus();
+        console.log('Parked wheel list: all 17 previews match both after closing and after a cold launch, zero disk reads on turns');
+    });
 });

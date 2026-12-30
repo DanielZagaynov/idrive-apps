@@ -289,7 +289,7 @@ if (browse.length !== require('../src/picker.js').BYTES * themesList.themes.leng
 const sourceIds = fs.readdirSync(path.join(APP,'themes')).filter(n=>n.endsWith('.json')).map(n=>n.slice(0,-5));
 const ids = ((themesList && themesList.themes)||[]).map(t=>t.id);
 if (ids.length < 17 || new Set(ids).size !== ids.length || sourceIds.sort().join()!==ids.slice().sort().join()) fail('Theme catalog is incomplete or duplicated');
-for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','glow','failed','loading','live','waiting'])) {
+for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','glow','wheelMenu','wheelDisabled','wheelHow','failed','loading','live','waiting'])) {
     if (!gallery[key]) fail('Missing gallery label '+key);
 }
 const lock = readJson(tree+'/npm-shrinkwrap.json');

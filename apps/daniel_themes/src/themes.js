@@ -24,13 +24,13 @@ const { ClusterRender } = require('./cluster_render_client.js');
 const { ClusterTheme, findAssets } = require('./cluster.js');
 const { Gallery, NativePreview, wrap } = require('./gallery.js');
 const { Car } = require('./car.js');
-const { Wheel, warm, cool } = require('./picker.js');
+const { Wheel, warm, warmList, cool } = require('./picker.js');
 
 const logger = logging.getSDKLogger();
 
 const APP_ID = 'daniel_themes';
 const MAIN = 'ST_Themes_Main';
-const C = { status: 'themesStatus', toggle: 'themesToggle', glow: 'themesGlow', theme: 'themesTheme',
+const C = { status: 'themesStatus', toggle: 'themesToggle', glow: 'themesGlow', wheelMenu:'themesWheel', theme: 'themesTheme',
     preview:'themesPreview', previous:'themesPrevious', next:'themesNext', apply:'themesApply' };
 const BUTTON_CELL = 'Text';            // iDrive 7's LT_Button_1Row (the app is iDrive 7 only)
 const FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK', 'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
@@ -65,9 +65,10 @@ function isTrue(raw) {
 function readSettings() {
     try {
         const s = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
-        return { enabled: s.enabled !== false, glow: s.glow !== false, theme: typeof s.theme === 'string' ? s.theme : 'christmas' };
+        return { enabled: s.enabled !== false, glow: s.glow !== false, wheelMenu: s.wheelMenu === true,
+            theme: typeof s.theme === 'string' ? s.theme : 'christmas' };
     } catch (e) {
-        return { enabled: true, glow: true, theme: 'christmas' };
+        return { enabled: true, glow: true, wheelMenu: false, theme: 'christmas' };
     }
 }
 
@@ -277,28 +278,49 @@ class Themes extends OnlineApp {
         this._theme.show(this._shouldShow());
         const now = Date.now();
         if (this._pickerUntil && now >= this._pickerUntil) this._dismissPicker(true);
-        const gallery = this._gallery, held = this._wheel.active;
-        const route = this._canPick() && this._car.wheelReady && gallery && gallery.shown;
+        const held = this._wheel.active;
+        const wanted = this._settings.wheelMenu && this._canPick() && this._car.wheelReady;
+        // X_WHEEL works on a hidden renderer connection. Never request a
+        // shown layer, iDrive knob grab or touch area for background use.
+        if (wanted && !this._pageVisible && !this._gallery) this._ensureGallery();
+        const gallery = this._gallery;
+        if (wanted && gallery && !gallery.connected && !this._pageVisible && gallery.open) {
+            try { gallery.open(); }
+            catch (err) { logger.warn('Wheel connection: ' + err.message); }
+        }
+        const route = wanted && gallery;
         this._wheel.tick(route ? gallery.gpu : null, now);
+        if (!this._visible) {
+            if (this._wheel.active && !this._listCached) {
+                this._listCached = true;
+                warmList(this._assets,this._themes,e => { if (e) logger.warn('List cache: ' + e.message); });
+            } else if (!wanted && this._listCached) {
+                this._listCached = false;
+                cool();
+            }
+        }
         if (held && !this._wheel.active && this._pickerOrigin !== null) this._dismissPicker(true);
         const status = this._wheelStatus();
         if (this._lastWheelStatus !== status) {
             this._lastWheelStatus = status;
             logger.info('Wheel menu: ' + status);
             if (gallery && gallery.shown) gallery.paint();
+            else this._statusText = null;
         }
         this._render();
     }
 
     _canPick() {
         const t = this._theme, g = this._gallery;
-        return !!(this._visible && this._pageVisible && !this._stopping && this._shouldShow() &&
+        return !!(((this._visible && this._pageVisible) || this._settings.wheelMenu) &&
+            !this._stopping && this._shouldShow() &&
             t.shown && !t.blocked && !t.noPicker && this._target === 'shown' && this._renderer === 'ready' &&
             !(g && g.shown && g.covered) && t.data.stage === 'P' && t.data.speedKmh === 0);
     }
 
     _wheelStatus() {
         const t = this._theme, g = this._gallery;
+        if (!this._settings.wheelMenu) return 'wheelDisabled';
         if (!this._settings.enabled) return 'wheelOff';
         if (!t || !t.data || !this._car || !this._car.fresh('speedKmh')) return 'wheelWait';
         if (t.data.stage === undefined) return 'wheelGear';
@@ -343,14 +365,20 @@ class Themes extends OnlineApp {
 
     _wheelInput(key, value) {
         const event = this._wheel.input(key, value, Date.now());
-        if (!event || !this._canPick()) return;
+        if (!event || !this._settings.wheelMenu || !this._canPick()) return;
         if (this._gallery && this._gallery.help) this._gallery.help = false;
+        if (!this._pickerUntil && event !== 'press' && !this._pageVisible) {
+            this._index = Math.max(0,this._themes.findIndex(t => t.id === this._settings.theme));
+        }
         if (event === 'menu') {
             if (this._pickerUntil) this._dismissPicker(true);
             else {
                 this._pickerOrigin = this._index;
                 this._showPicker();
             }
+        } else if (!this._pickerUntil && typeof event === 'number') {
+            this._pickerOrigin = this._index;
+            this._action('browse', event);
         } else if (this._pickerUntil && Date.now() < this._pickerUntil) {
             if (event === 'press') this._action('apply');
             else this._action('browse', event);
@@ -386,7 +414,8 @@ class Themes extends OnlineApp {
         }
         if (!this._car.fresh('speedKmh')) return 'Hidden: no speed from the car yet';
         if (this._target === 'shown') {
-            if (this._visible && this._theme && this._theme.data.stage === 'P' && this._gallery && !this._gallery.shown)
+            if (this._settings.wheelMenu && this._visible && this._theme && this._theme.data.stage === 'P' && this._gallery && !this._gallery.shown &&
+                this._wheelStatus() === 'wheelRenderer')
                 return 'On the cluster    Wheel needs GPU renderer 2.1.20+ and Controller gate 1.3.0+';
             return 'On the cluster';
         }
@@ -403,7 +432,8 @@ class Themes extends OnlineApp {
         else if (this._loading) status = 'loading';
         else if (this._renderer === 'ready' && this._shouldShow() && this._target === 'shown') status = 'live';
         return { themes:this._themes, index:this._index, active:this._settings.theme, status,
-            enabled:this._settings.enabled, glow:this._settings.glow, wheelStatus:this._wheelStatus() };
+            enabled:this._settings.enabled, glow:this._settings.glow, wheelMenu:this._settings.wheelMenu,
+            wheelStatus:this._wheelStatus() };
     }
 
     _action(action, step) {
@@ -415,7 +445,7 @@ class Themes extends OnlineApp {
             this._render(true, step);
             return;
         }
-        this._dismissPicker(false);
+        this._dismissPicker(action === 'wheelMenu');
         if (action === 'apply') {
             const t = this._themes[this._index];
             if (!t) return;
@@ -423,6 +453,10 @@ class Themes extends OnlineApp {
             this._pickTheme(t.id);
         } else if (action === 'toggle') {
             this._settings.enabled = !this._settings.enabled;
+        } else if (action === 'wheelMenu') {
+            this._settings.wheelMenu = !this._settings.wheelMenu;
+            if (!this._settings.wheelMenu) this._wheel.release();
+            else this._wheel.failed = null;
         } else if (action === 'glow') {
             this._settings.glow = !this._settings.glow;
             if (this._theme) this._theme.levelsOn(this._settings.glow);
@@ -479,15 +513,10 @@ class Themes extends OnlineApp {
         });
         this._bind('previous', () => this._action('browse', -1));
         this._bind('next', () => this._action('browse', 1));
-        ['apply', 'toggle', 'glow'].forEach((action) => this._bind(action, () => this._action(action)));
+        ['apply', 'toggle', 'glow', 'wheelMenu'].forEach((action) => this._bind(action, () => this._action(action)));
         if (this._assets && this._themes.length) {
             if (this._components[C.preview]) this._preview = new NativePreview(rhmi,this._components[C.preview],this._assets,logger);
-            try {
-                this._gallery = new Gallery(this._assets,logger,() => this._galleryState(),
-                    (action,step) => this._action(action,step), () => this._render(true));
-                this._gallery.gpu.on('state', s => { if (!s.onScreen || !s.front) this._leavePicker(); });
-                ['close','closed','renderer-error'].forEach(e => this._gallery.gpu.on(e, () => this._leavePicker()));
-            } catch (e) { logger.warn('Native controls only: ' + e.message); }
+            this._ensureGallery();
         }
         rhmi.on('userEvent', (ev) => {
             const entry = ev && this._actionById[Number(ev.sourceId)];
@@ -511,7 +540,7 @@ class Themes extends OnlineApp {
                 this._render(true);
                 this._prepareGallery();
             } else {
-                this._leavePicker();
+                this._exitGallery();
                 if (this._gallery) this._gallery.show(false);
                 this._hideTimer = setTimeout(() => this._setVisible(false), HIDE_SETTLE_MS);
             }
@@ -551,6 +580,23 @@ class Themes extends OnlineApp {
                 if (entry) this._open(entry);
                 else this._render(true);
             });
+    }
+
+    _ensureGallery() {
+        if (this._gallery || !this._assets || !this._themes.length || this._stopping) return;
+        try {
+            const g = this._gallery = new Gallery(this._assets,logger,() => this._galleryState(),
+                (action,step) => this._action(action,step), () => this._render(true));
+            g.gpu.on('state', s => {
+                if (g.shown && (!s.onScreen || !s.front)) this._leavePicker();
+            });
+            ['close','closed','renderer-error'].forEach(e => g.gpu.on(e, () => this._leavePicker()));
+        } catch (e) { logger.warn('Native controls only: ' + e.message); }
+    }
+
+    _exitGallery() {
+        if (this._settings.wheelMenu && this._canPick()) this._dismissPicker(true);
+        else this._leavePicker();
     }
 
     _prepareGallery() {
@@ -651,8 +697,9 @@ class Themes extends OnlineApp {
             clearTimeout(this._openTimer);
             clearTimeout(this._galleryTimer);
             this._preparing = false;
-            this._leavePicker();
-            cool();
+            this._exitGallery();
+            this._listCached = false;
+            cool(this._wheel.active);
         }
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
@@ -757,7 +804,7 @@ class Themes extends OnlineApp {
 
     /* Writes the page; only what changed unless forced (the HMI restarted, the page opened). */
     _render(force,step) {
-        if (!this._main) return;
+        if (!this._main || (step && !this._pageVisible)) return;
         const status = this._status();
         if (!force && status === this._statusText) return;
         this._statusText = status;
@@ -769,6 +816,8 @@ class Themes extends OnlineApp {
             this._write(C.status, 'Text', status);
             this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
             this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn glow off' : 'Turn glow on');
+            this._write(C.wheelMenu, BUTTON_CELL, this._settings.wheelMenu ?
+                (this._wheel.active ? 'Wheel menu: On in Park' : 'Wheel menu: On (waiting)') : 'Wheel menu: Off (BMW media)');
         }
         const t = this._themes[this._index], n = this._themes.length;
         if (!t) return;

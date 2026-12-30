@@ -11,7 +11,7 @@ const firstRow = (i, count) => Math.max(0, Math.min(count - 5, i - 2));
 
 // A single deflate stream with ready-to-upload RGBA cards and list images.
 // Load it on a worker thread while the gallery opens, outside knob events.
-let cache = null, generation = 0;
+let cache = null, menus = null, generation = 0;
 function warm(base, list, done) {
     const token = ++generation;
     fs.readFile(path.join(base, 'browse.bin'), (err, packed) => {
@@ -29,11 +29,26 @@ function warm(base, list, done) {
                 };
             });
             cache = { base, cards };
+            menus = null;
             done(null);
         });
     });
 }
-function cool() { generation++; cache = null; }
+function cool(keepMenus) {
+    generation++;
+    if (keepMenus && cache) {
+        // Copy just the small list pictures. A slice would keep all the
+        // gallery pixels alive while the screen is showing another app.
+        menus = { base:cache.base, cards:{} };
+        Object.keys(cache.cards).forEach(id => { menus.cards[id] = Buffer.from(cache.cards[id].menu); });
+    } else if (!keepMenus) menus = null;
+    cache = null;
+}
+function warmList(base,list,done) {
+    if (menus && menus.base === base) return done(null);
+    if (cache && cache.base === base) { cool(true); return done(null); }
+    warm(base,list,err => { if (!err) cool(true); done(err); });
+}
 function cached(base, id) { return cache && cache.base === base && cache.cards[id]; }
 
 // A one-step scroll in the same window changes only the header and two
@@ -58,7 +73,8 @@ function difference(prev, next) {
 
 function picture(base, list, index, active) {
     const found = cached(base, list[index].id);
-    const img = found ? { width:WIDTH, height:HEIGHT, data:Buffer.from(found.menu) } :
+    const menu = found ? found.menu : menus && menus.base === base && menus.cards[list[index].id];
+    const img = menu ? { width:WIDTH, height:HEIGHT, data:Buffer.from(menu) } :
         decode(fs.readFileSync(path.join(base, list[index].id, 'picker.png')));
     if (img.width !== WIDTH || img.height !== HEIGHT) throw new Error('Unexpected picker dimensions');
     const row = list.findIndex(t => t.id === active) - firstRow(index, list.length);
@@ -137,4 +153,4 @@ class Wheel {
 }
 
 module.exports = { picture, firstRow, WIDTH, HEIGHT, ROW_TOP, STEP, Wheel,
-    warm, cool, cached, difference, CARD_W, CARD_H, BYTES };
+    warm, warmList, cool, cached, difference, CARD_W, CARD_H, BYTES };

@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.4.3 keeps the existing selection and settings,
+this directory. Version 0.4.4 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -25,12 +25,13 @@ speed and RPM bands independently of fuel and temperature.
 
 - With the `mgu-render/1` layer and controller support, turn the iDrive
   knob or tilt left or right to browse. Press to apply. Tilt down for
-  Cluster, down again for Glow, and up to return to Apply.
+  Cluster, down again for Glow, then down once more for Wheel menu.
+  Tilt up to return to Apply.
 - With touch support, swipe horizontally or tap a side preview. Where
   BMW controls the knob, the highlight follows the native buttons.
 - Without a compatible screen renderer, the iDrive page shows a
   three-theme preview with native Previous, Next, Apply, on/off and
-  glow controls. The cluster only requires `cluster-render`.
+  glow controls and a Wheel menu button. The cluster only requires `cluster-render`.
 
 ### Right-side theme list
 
@@ -40,11 +41,20 @@ cluster. The orange row is the preview. A check marks the applied theme.
 Press to apply. The list closes after nine seconds of inactivity, on
 leaving Park, losing speed data or leaving the page.
 
-When **Wheel menu ready** appears, press the three-line list button on
-the right of the wheel to open or cancel the list, roll to highlight,
-and push the roller to apply. These controls are reserved only during the
-foreground parked gallery. The app releases them when the page is covered,
-closed or no longer eligible. Volume, phone, skip and voice stay with BMW.
+Turn on **Wheel menu** at the bottom right of the gallery to use the
+steering wheel while parked. This switch starts off and stays where you
+set it across restarts. Wait for **Wheel menu ready**. You can then leave
+the app and use another centre screen. Press the three-line list button
+on the right of the wheel to open or cancel the list. Roll to highlight a
+theme and push the roller to apply it. Rolling by itself opens the list.
+The centre display stays on your other app.
+
+Switch **Wheel menu** off for BMW media controls. The renderer reserves
+the list button, roller steps and roller press together while the switch
+is on, a theme is active, the car reports Park and speed is fresh and
+zero. It releases them if these conditions change, the renderer loses its
+connection or the app stops. The setting stays on for the next time you
+park. Volume, phone, skip and voice stay with BMW.
 
 Tap the wheel status near the top right of the gallery for help. For the
 wheel shortcut the [iDrive7-apps Store source](https://github.com/cauliflowermossgrape/idrive7-apps/blob/main/mgu-repo.json)
@@ -122,7 +132,8 @@ both copies of the image data. Available headroom on a specific car depends
 on other running apps.
 
 The owner confirmed the previous Christmas Wood build and switching on
-the car. Version 0.4.3 has desktop and protocol simulator coverage. The
+the car, including opening the gallery in 0.4.3. Version 0.4.4 has desktop
+and protocol simulator coverage. The
 physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 
@@ -142,6 +153,7 @@ node tools/test_gallery.js
 node --expose-gc tools/sim.js
 node tools/link_sim.js ../../../mgu-store-ref
 node tools/test_launch.js
+node --expose-gc tools/sim.js --linked --background
 node --expose-gc tools/sim.js --linked --startup --early-tap --slow-hmi --silent-entry
 node --expose-gc tools/sim.js --linked --startup --case=reentry
 node --expose-gc tools/sim.js --linked --startup --case=late-screen

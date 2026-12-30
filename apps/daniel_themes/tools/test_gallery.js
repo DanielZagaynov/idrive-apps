@@ -6,7 +6,7 @@ const path = require('path');
 const { Gallery, wrap } = require('../src/gallery.js');
 const assets = path.join(__dirname, '../package/assets');
 const list = require('../package/assets/themes.json').themes;
-const state = { themes: list, index: 0, active: 'christmas', status: 'live', enabled: true, glow: true };
+const state = { themes: list, index: 0, active: 'christmas', status: 'live', enabled: true, glow: true, wheelMenu: false };
 const events = [];
 const seen = new Map();
 let frames = 0,
@@ -22,6 +22,7 @@ const gallery = new Gallery(
         if (action === 'apply') state.active = list[state.index].id;
         if (action === 'toggle') state.enabled = !state.enabled;
         if (action === 'glow') state.glow = !state.glow;
+        if (action === 'wheelMenu') state.wheelMenu = !state.wheelMenu;
         gallery.paint(step);
     },
     () => fallback++
@@ -162,6 +163,18 @@ try {
     tap(388, 516);
     tap(1100, 511);
     assert(state.enabled && state.glow);
+    tap(1340,510);
+    assert(state.wheelMenu);
+    for (let n=0;n<3;n++) { knob(518,0,7); knob(518,0,0); }
+    assert.strictEqual(gallery.focus,'wheelMenu');
+    knob(518,1,0);
+    knob(518,0,0);
+    assert(!state.wheelMenu);
+    state.wheelStatus='wheelDisabled';
+    tap(1180,39);
+    assert(gallery.help);
+    tap(765,449);
+    assert(!gallery.help);
     const before = events.length;
     words(0x4d520102, [1, 1, 0]);
     knob(520);

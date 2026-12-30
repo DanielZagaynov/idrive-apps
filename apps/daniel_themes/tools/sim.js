@@ -31,6 +31,7 @@ const { decode } = require('../src/png.js');
 const APP = path.join(__dirname, '..');
 const linked = process.argv.indexOf('--linked') >= 0;
 const startup = process.argv.indexOf('--startup') >= 0;
+const background = process.argv.indexOf('--background') >= 0;
 const earlyTap = process.argv.indexOf('--early-tap') >= 0;
 const slowHmi = process.argv.indexOf('--slow-hmi') >= 0;
 const silentEntry = process.argv.indexOf('--silent-entry') >= 0;
@@ -42,6 +43,7 @@ const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-sim-'));
 process.env.CLUSTER_RENDER_SOCKET = PIPE;
 process.env.MGU_RENDERD_SOCKET = PIPE + '_native_only';
 process.env.THEMES_DATA = DATA;
+if (background) fs.writeFileSync(path.join(DATA,'settings.json'),JSON.stringify({theme:'christmas',enabled:true,wheelMenu:true}));
 process.env.THEMES_ASSETS = path.join(APP, 'package', 'assets');
 if (!fs.existsSync(OUT)) fs.mkdirSync(OUT);
 
@@ -436,8 +438,67 @@ server.listen(PIPE, () => {
     console.log(`daniel_themes on a stand-in cluster-render (${PIPE})`);
     if (linked) global.themeStubs = stubs;
     require(path.join(APP, linked ? 'sim-out/linked.js' : manifest.modules[0]));
-    (startup ? startOnly() : run()).catch((e) => fail(`sim: ${e.stack || e}`)).then(finish);
+    (startup ? startOnly() : background ? backgroundWheel() : run()).catch((e) => fail(`sim: ${e.stack || e}`)).then(finish);
 });
+
+async function backgroundWheel(){
+    const saved=()=>JSON.parse(fs.readFileSync(path.join(DATA,'settings.json'),'utf8'));
+    const signal=(field,value)=>attrs[field].subs.forEach(f=>f(value));
+    const press=(field)=>[1,0].forEach(n=>signal(field,n));
+    const list=()=>press('statusSpecialFunctionButton');
+    const roll=step=>signal('statusRotarySteps',127+step);
+    const click=()=>press('statusRotaryPress');
+    await wait(800);
+    const g=sdkApp._gallery,gpu=g.gpu;
+    let held=false, connects=0;
+    gpu.connect=()=>{connects++;gpu.ready=true;gpu.info={wheel:true};};
+    gpu.routeWheel=on=>{held=on;return true;};
+    gpu.wheelConfirmed=()=>held;
+    const parked={speedKmh:0,stage:'P',gearWire:2,rpm:780};
+    drive(parked);
+    await waitForTheme('christmas',true);
+    if(!held || connects!==1 || openCount || sdkApp._visible || g.shown || gpu.visible || gpu.grabbing ||
+        gpu.claims.length || handles.size) fail('autostart did not reserve just the parked wheel');
+    list();roll(1);
+    if(!sdkApp._theme.pickerRef || sdkApp._index!==1 || saved().theme!=='christmas')fail('hidden list failed to preview');
+    list();
+    if(sdkApp._theme.pickerRef || sdkApp._index!==0)fail('hidden list did not cancel');
+    roll(1);
+    if(!sdkApp._theme.pickerRef)fail('roller did not wake the hidden list');
+    click();
+    await waitForTheme('tide',true);
+    if(openCount || sdkApp._visible || !saved().wheelMenu || saved().theme!=='tide')fail('hidden apply stole focus or lost settings');
+    list();drive({stage:'D',gearWire:3});
+    if(held || sdkApp._theme.pickerRef)fail('held wheel outside Park');
+    drive(parked);sdkApp._applyGate();
+    if(!held)fail('no wheel after returning to Park');
+    list();drive({speedKmh:1});
+    if(held || sdkApp._theme.pickerRef)fail('held wheel in motion');
+    drive(parked);sdkApp._applyGate();list();
+    sdkApp._car.at.speedKmh=Date.now()-4000;
+    sdkApp._applyGate();
+    if(held || sdkApp._theme.pickerRef)fail('stale speed did not release');
+    drive(parked);
+    await waitForTheme('tide',true);
+    sdkApp.emit('entryPointExecute',appDescription.application.entryPoints[0].uuid);
+    await wait(180);
+    if(!onDisplay || !sdkApp._pageVisible)fail('could not reopen native gallery');
+    byName.ST_Themes_Main.emit('visible',{visible:false});
+    await wait(520);
+    if(sdkApp._visible || !held || gpu.grabbing || gpu.visible || gpu.claims.length)fail('exit did not leave wheel alone');
+    list();
+    if(!sdkApp._theme.pickerRef)fail('menu unavailable after closing the gallery');
+    sdkApp.emit('entryPointExecute',appDescription.application.entryPoints[0].uuid);
+    await wait(150);
+    byName.themesWheel.emit('action',{row:0});
+    if(held || saved().wheelMenu || sdkApp._theme.pickerRef)fail('switch off did not release the wheel or save');
+    sdkApp.emit('changeVisibility',{visible:false});
+    sdkApp._applyGate();list();roll(1);click();
+    if(held || saved().theme!=='tide' || sdkApp._theme.pickerRef)fail('BMW mode accepted wheel input');
+    await sdkApp._preview.close();
+    g.close();
+    step('background wheel, no centre screen takeover, movement, expiry, reopen and BMW release');
+}
 
 async function startOnly() {
     const start=Date.now();
@@ -555,6 +616,9 @@ async function run() {
     const gate = { ready: true, info: { wheel: true }, routeWheel(on) { held = on; return true; }, wheelConfirmed() { return held; } };
     sdkApp._gallery = { shown: true, gpu: gate, paint() {} };
     sdkApp._applyGate();
+    if(held) fail('wheel reserved before opt-in');
+    byName.themesWheel.emit('action',{row:0});
+    if(!JSON.parse(fs.readFileSync(path.join(DATA,'settings.json'),'utf8')).wheelMenu)fail('wheel preference not saved');
     if (!held) fail('wheel route unavailable on parked foreground page');
     button(); roll(-1);
     if (!sdkApp._theme.pickerRef || sdkApp._index !== 16) fail('wheel did not wrap backwards');
