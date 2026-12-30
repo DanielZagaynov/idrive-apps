@@ -68,10 +68,10 @@ function isTrue(raw) {
 function readSettings() {
     try {
         const s = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
-        return { enabled: s.enabled !== false, gaugeMode: savedMode(s), wheelMenu: s.wheelMenu === true,
+        return { enabled: s.enabled !== false, gaugeMode: savedMode(s), wheelMenu: s.wheelMenu === true, songs: s.songs === true,
             theme: typeof s.theme === 'string' ? s.theme : 'christmas' };
     } catch (e) {
-        return { enabled: true, gaugeMode: 'both', wheelMenu: false, theme: 'christmas' };
+        return { enabled: true, gaugeMode: 'both', wheelMenu: false, songs: false, theme: 'christmas' };
     }
 }
 
@@ -131,6 +131,8 @@ class Themes extends OnlineApp {
         this._pickerUntil = 0;
         this._pickerOrigin = null;
         this._driveIndex = null;
+        this._music = null;
+        this._songMode = null;
         this._visible = false;
         this._pagePushed = false;          // the HMI has the page's rows
         this._pageReady = false;
@@ -283,6 +285,7 @@ class Themes extends OnlineApp {
     }
 
     _applyGate() {
+        if (this._music) this._music.tick(Date.now());
         if (!this._theme) return;
         this._feed();
         this._theme.show(this._shouldShow());
@@ -309,7 +312,7 @@ class Themes extends OnlineApp {
                 cool();
             }
         }
-        if (held && !this._wheel.active && (this._pickerOrigin !== null || this._driveIndex !== null)) this._dismissPicker(true);
+        if (held && !this._wheel.active && (this._pickerOrigin !== null || this._driveIndex !== null || this._songMode)) this._dismissPicker(true);
         const status = this._wheelStatus();
         if (this._lastWheelStatus !== status) {
             this._lastWheelStatus = status;
@@ -382,7 +385,74 @@ class Themes extends OnlineApp {
         this._leavePicker();
     }
 
+    _musicParked() {
+        const g = this._gallery;
+        return !!(this._settings.wheelMenu && this._visible && this._pageVisible && g && g.shown && g.musicOpen &&
+            this._wheel.active && this._canPick() && layout(this._theme.data) === 'park');
+    }
+
+    _musicLive() {
+        return !!(this._songMode && this._settings.songs && this._settings.wheelMenu &&
+            Date.now() < this._pickerUntil && this._canPick() && this._wheel.active &&
+            this._wheel.gpu && this._wheel.gpu.wheelConfirmed(Date.now()) &&
+            this._songMode === layout(this._theme.data));
+    }
+
+    _musicAction(action) {
+        this._dismissPicker(true);
+        if (action === 'musicOff' || action === 'musicCancel') {
+            if (this._music) this._music.stop();
+            if (action === 'musicOff') this._settings.songs = false;
+        } else if (this._musicParked()) {
+            if (action === 'musicPair') {
+                if (!this._music) {
+                    const MusicLink = require('./music.js').MusicLink;
+                    this._music = new MusicLink(this._assets, {
+                        parked: () => this._musicParked(),
+                        live: () => this._musicLive(),
+                        disable: () => {
+                            this._settings.songs = false;
+                            writeSettings(this._settings);
+                        },
+                        frame: pixels => this._musicLive() && this._theme.showMusic(pixels),
+                        changed: () => {
+                            if (this._music.state !== 'ready' && this._songMode) this._dismissPicker(true);
+                            if (this._gallery && this._gallery.shown) this._gallery.paint();
+                        }
+                    });
+                }
+                if (!this._music.server) {
+                    try { this._music.open(); }
+                    catch (e) { this._music.stop('error'); }
+                }
+            } else if (action === 'musicOn' && this._music && this._music.state === 'ready') this._settings.songs = true;
+        }
+        writeSettings(this._settings);
+        if (this._gallery && this._gallery.shown) this._gallery.paint();
+    }
+
+    _songInput(event) {
+        const m = this._music;
+        if (event === 'press') {
+            if (m && m.click()) this._pickerUntil = Date.now() + 4500;
+            return;
+        }
+        if (typeof event !== 'number') return;
+        const fresh = !this._songMode;
+        this._songMode = layout(this._theme.data);
+        this._pickerUntil = Date.now() + (this._songMode === 'park' ? 9000 : 4500);
+        const linked = m && m.roll(event, fresh);
+        if (!fresh && linked) return;
+        try {
+            const banner = require('./music.js').message(this._assets, linked ? 'waiting' : 'connect');
+            if (this._theme.showMusic(banner)) return;
+        } catch (e) { logger.warn('Music display unavailable'); }
+        this._dismissPicker(true);
+    }
+
     _dismissPicker(cancel) {
+        if (this._songMode && this._music) this._music.closeRow();
+        this._songMode = null;
         this._pickerUntil = 0;
         this._driveIndex = null;
         if (this._theme) this._theme.closePicker();
@@ -403,6 +473,13 @@ class Themes extends OnlineApp {
         const event = this._wheel.input(key, value, Date.now());
         if (!event || !this._settings.wheelMenu || !this._canPick()) return;
         if (this._pickerUntil && Date.now() >= this._pickerUntil) this._dismissPicker(true);
+        // List always selects themes. A bare turn can instead open the
+        // companion, and a click only confirms a rendered selection.
+        if (this._songMode && event === 'menu') this._dismissPicker(true);
+        else if (this._songMode || (typeof event === 'number' && this._settings.songs && !this._pickerUntil)) {
+            this._songInput(event);
+            return;
+        }
         if (layout(this._theme.data) === 'drive') { this._driveInput(event); return; }
         if (this._gallery && this._gallery.help) this._gallery.help = false;
         if (!this._pickerUntil && event !== 'press' && !this._pageVisible) {
@@ -439,7 +516,11 @@ class Themes extends OnlineApp {
             oilC: typeof d.oilC === 'number' ? d.oilC : d.coolantC   // the oil's, else the coolant's
         });
         if ((this._wheel.gpu || this._pickerUntil) && !this._canPick()) this._leavePicker();
-        else if (this._pickerUntil && this._theme.pickerKind !== layout(this._theme.data)) this._dismissPicker(true);
+        else if (this._pickerUntil && (this._songMode || this._theme.pickerKind) !== layout(this._theme.data)) this._dismissPicker(true);
+        if (this._gallery && this._gallery.musicOpen && layout(this._theme.data) !== 'park') {
+            this._gallery.musicOpen = false;
+            this._gallery.paint();
+        }
     }
 
     _status() {
@@ -472,11 +553,14 @@ class Themes extends OnlineApp {
         else if (this._renderer === 'ready' && this._shouldShow() && this._target === 'shown') status = 'live';
         return { themes:this._themes, index:this._index, active:this._settings.theme, status,
             enabled:this._settings.enabled, gaugeMode:this._settings.gaugeMode, wheelMenu:this._settings.wheelMenu,
-            wheelStatus:this._wheelStatus() };
+            wheelStatus:this._wheelStatus(), songs:this._settings.songs,
+            music:this._music ? this._music.state : 'off', pin:this._music ? this._music.pin : '',
+            parked:!!(this._shouldShow() && layout(this._theme.data) === 'park') };
     }
 
     _action(action, step) {
         if (this._stopping) return;
+        if (action && action.indexOf('music') === 0) { this._musicAction(action); return; }
         if (action === 'browse') {
             if (!this._themes.length) return;
             this._index = wrap(this._index + step, this._themes.length);
@@ -494,7 +578,10 @@ class Themes extends OnlineApp {
             this._settings.enabled = !this._settings.enabled;
         } else if (action === 'wheelMenu') {
             this._settings.wheelMenu = !this._settings.wheelMenu;
-            if (!this._settings.wheelMenu) this._wheel.release();
+            if (!this._settings.wheelMenu) {
+                this._wheel.release();
+                if (this._music) this._music.stop();
+            }
             else this._wheel.failed = null;
         } else if (action === 'glow') {
             // Keep the existing native component ID so a cached ID7 page still works.
@@ -887,6 +974,7 @@ class Themes extends OnlineApp {
         logger.info(`${APP_ID} shutting down (${reason})`);
         if (this._gate) clearInterval(this._gate);
         this._leavePicker();
+        if (this._music) this._music.stop();
         cool();
         if (this._loading) this._loading.stop();
         if (this._theme) this._theme.stop();

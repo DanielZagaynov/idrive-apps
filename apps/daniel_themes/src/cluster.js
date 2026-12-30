@@ -350,6 +350,12 @@ class ClusterTheme extends EventEmitter {
         return this._picker('drive', picker.STRIP, picker.drivePicture(this.o.assets, list, index, active));
     }
 
+    showMusic(pixels) {
+        const box = picker.STRIP;
+        if (!picker.layout(this.data) || !Buffer.isBuffer(pixels) || pixels.length !== box.w * box.h * 4) return false;
+        return this._picker('music', box, pixels);
+    }
+
     _picker(kind, box, rgba) {
         if (!this.cr || !this.shown || this.blocked) return false;
         if (this.pickerKind !== kind) this.closePicker();

@@ -48,10 +48,10 @@ const limit = Math.min(20 * MiB, pkg.oapAppSettings.maxDiskUsage);
 const raw = files.reduce((sum, f) => sum + f.data.length, 0);
 const blocks = files.reduce((sum, f) => sum + 4096 * Math.ceil(f.data.length / 4096), 0);
 assert(blocks + 6 * MiB <= limit, 'Linked package leaves too little room for an in-place update');
-for (const name of fs.readdirSync(path.join(root, 'package/assets/shared'))) {
-    const key = 'assets/shared/' + name;
+for (const dir of ['shared','music']) for (const name of fs.readdirSync(path.join(root, 'package/assets',dir))) {
+    const key = 'assets/' + dir + '/' + name;
     assert(fileMap.has(key) && fileMap.get(key).equals(fs.readFileSync(path.join(root, 'package', key))),
-        'Missing or changed shared file in Store package: ' + key);
+        'Missing or changed asset in Store package: ' + key);
 }
 console.log('Linked test package: ' + (raw / MiB).toFixed(2) + ' MiB, ' + (blocks / MiB).toFixed(2) +
     ' MiB with 4 KiB blocks, ' + ((limit - blocks) / MiB).toFixed(2) + ' MiB below the prior limit.');

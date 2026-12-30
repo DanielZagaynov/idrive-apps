@@ -1,0 +1,39 @@
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;color:#f3f7fb;background:#080e16;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:min(100% - 40px,570px);margin:0 auto;padding:clamp(22px,6vh,56px) 0 44px}
+header,.heading,.device,.song{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{font-size:11px;color:#abc0d4;letter-spacing:.15em;font-weight:700;border-bottom:1px solid #273747;padding-bottom:19px}
+b{display:inline-block;width:8px;height:8px;border-radius:50%;background:#92edcb;margin:0 6px 1px 0}
+#link,small{color:#92edcb}
+h1{font-size:clamp(30px,7vw,46px);letter-spacing:-.045em;margin:22px 0 14px;line-height:1.2}
+.heading img{display:block;margin-top:7px;max-width:24vw}
+a{color:#b1e7ff;text-underline-offset:3px}
+p{margin:0 0 18px;color:#c2cfde}
+details,.device,.song{padding:17px 20px;margin-bottom:19px;background:#101e2c;border:1px solid #263949;border-radius:16px}
+summary{cursor:pointer;font-weight:600}
+ol{margin:10px 0 0;padding-left:21px}
+li{margin:7px 0;color:#bfccdb;font-size:15px}
+code{display:block;font:14px/1.4 ui-monospace,monospace;color:#fff;word-break:break-all;margin:5px 0;user-select:all}
+label{font-size:14px;font-weight:650}
+button,input{font:inherit;width:100%;padding:13px 15px;border-radius:11px}
+input{margin:6px 0 13px;color:#fff;background:#0c1521;border:1px solid #485868}
+#pin{font-size:24px;letter-spacing:.3em;font-variant-numeric:tabular-nums}
+button{color:#071512;background:#91ecc9;border:none;font-weight:680;cursor:pointer;margin-bottom:16px}
+button:disabled{opacity:.48;cursor:default}
+button:hover:enabled{filter:brightness(1.08)}
+button:focus-visible,input:focus{outline:2px solid #b2eaff;outline-offset:3px}
+.secondary,.small{background:#223544;color:#f4f8ff}
+.small{width:auto;margin:0;padding:8px 14px;font-size:14px}
+.muted,footer{font-size:14px;color:#a2b4c6}
+footer{border-top:1px solid #273747;padding-top:17px;font-size:13px}
+.alert{color:#ffca84;font-weight:600}
+.alert:empty{display:none}
+.song{justify-content:flex-start;overflow-wrap:anywhere}
+.song img{border-radius:4px;flex:none}
+.song div,.device strong{min-width:0;overflow-wrap:anywhere}
+small{display:block;font-size:11px;letter-spacing:.09em;font-weight:650}
+.song a{display:block;font-weight:650;font-size:20px;color:white;margin:3px 0}
+.song p{margin:0;font-size:15px}
+#choice{border-color:#496a66}
+.device span{font-size:14px;color:#8fd7bf}
+@media(max-width:390px){main{width:calc(100% - 28px)}.device,.song,details{padding:14px}.heading{gap:4px}li,code{font-size:13px}}

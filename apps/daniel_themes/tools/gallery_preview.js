@@ -68,7 +68,12 @@ async function gallery() {
         c.fillStyle = color;
         c.textBaseline = 'middle';
         c.fillText(text, 5, canvas.height / 2);
-        labels[id] = canvas.toBuffer('image/png').toString('base64');
+        if (/^(music|digit)/.test(id)) {
+            const w=canvas.width,h=canvas.height,source=c.getImageData(0,0,w,h).data;
+            const a=Buffer.alloc(w*h);
+            for (let i=0; i<a.length; i++) a[i]=source[4*i+3];
+            labels[id]={w,h,color,alpha:require('zlib').deflateSync(a,{level:9}).toString('base64')};
+        } else labels[id] = canvas.toBuffer('image/png').toString('base64');
     }
     const two = (n) => String(n).padStart(2, '0');
     themes.forEach((t, i) => {
@@ -109,6 +114,39 @@ async function gallery() {
     label('wheelTools','GPU renderer 2.1.20+   and   Controller gate 1.3.0+',26,'#cfdaeb','bold');
     label('wheelRestart','Restart iDrive after updates. Set up the wheel while parked.',25,'#afc0d8','normal');
     label('wheelBack','Back to gallery',24);
+    const mint='#8bf0cd';
+    label('musicButton','Liked Songs',22);
+    label('musicLive','Liked Songs',22,mint);
+    label('musicTitle','Spotify  /  Liked Songs',36);
+    label('musicPair','Pair companion',25);
+    label('musicCancel','Cancel pairing',25);
+    label('musicOn','Enable roller',25);
+    label('musicOff','Turn off & disconnect',24);
+    for (let i=0; i<10; i++) label('digit'+i,String(i),46,mint);
+    const info = {
+        musicPark:'Park to set up Liked Songs.',
+        musicWheel:'Turn on Wheel menu and wait for Wheel menu ready.',
+        musicActive:'Connected. The roller now opens Liked Songs.',
+        musicLinked:'Companion connected. Select Enable roller to finish.',
+        musicForward:'Open 127.0.0.1:43827 through your SSH connection.',
+        musicEnter:'Sign in on the companion and enter this code within 5 minutes.',
+        musicExpired:'Session expired. Pair again to reconnect.',
+        musicAsleep:'Companion paused. Bring the browser back to the front.',
+        musicError:'Local connection unavailable. Try pairing again.',
+        musicInfo:'Pair a phone or computer using the browser companion.'
+    };
+    for (const k in info) label(k,info[k],26,mint,'normal');
+    label('musicHow','Roll to browse your liked songs. Press the roller to play on the active phone.',24,'#edf5ff','normal');
+    label('musicList','Press the three-line button to switch back to the theme list.',24,'#edf5ff','normal');
+    label('musicKeep','Requires Spotify Premium and a connected companion over SSH.',22,'#a1b7ce','normal');
+    const dir=path.join(assets,'music');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+    for (const pair of [['connect','Open companion in Park'],['waiting','Loading Liked Songs…']]) {
+        const key='row_'+pair[0];
+        label(key,pair[1],25);
+        fs.writeFileSync(path.join(dir,pair[0]+'.png'),Buffer.from(labels[key],'base64'));
+        delete labels[key];
+    }
     fs.writeFileSync(path.join(assets, 'gallery.json'), JSON.stringify(labels));
     const bank = new Pictures(assets);
     for (const [index, t] of themes.entries()) {
@@ -118,8 +156,13 @@ async function gallery() {
         const png = canvas.toBuffer('image/png');
         if (index === 1) {
             fs.writeFileSync(path.join(out, 'gallery.png'), png);
+            for (const music of ['off','pair','ready']) {
+                const view=Object.assign({},state,{wheelMenu:true,wheelStatus:'wheel',parked:true,
+                    music, musicOpen:true, musicFocus:0, pin:music==='pair'?'638247':''});
+                fs.writeFileSync(path.join(out,'music-'+music+'.png'),raster(draw(bank,view,0).words(),bank).toBuffer('image/png'));
+            }
             for(const wheelStatus of ['wheel','wheelRenderer']){
-                const view=Object.assign({},state,{wheelMenu:true,wheelStatus,focus:'wheelMenu',help:wheelStatus!=='wheel'});
+                const view=Object.assign({},state,{wheelMenu:true,parked:true,music:'off',wheelStatus,focus:'wheelMenu',help:wheelStatus!=='wheel'});
                 fs.writeFileSync(path.join(out,wheelStatus+'.png'),raster(draw(bank,view,0).words(),bank).toBuffer('image/png'));
             }
         }

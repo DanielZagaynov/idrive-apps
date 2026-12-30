@@ -33,7 +33,8 @@ const { LABELS, markerPose } = require('../src/gauges.js');
 const APP = path.join(__dirname, '..');
 const linked = process.argv.indexOf('--linked') >= 0;
 const startup = process.argv.indexOf('--startup') >= 0;
-const background = process.argv.indexOf('--background') >= 0;
+const music = process.argv.indexOf('--music') >= 0;
+const background = music || process.argv.indexOf('--background') >= 0;
 const earlyTap = process.argv.indexOf('--early-tap') >= 0;
 const slowHmi = process.argv.indexOf('--slow-hmi') >= 0;
 const silentEntry = process.argv.indexOf('--silent-entry') >= 0;
@@ -492,8 +493,106 @@ server.listen(PIPE, () => {
     console.log(`daniel_themes on a stand-in cluster-render (${PIPE})`);
     if (linked) global.themeStubs = stubs;
     require(path.join(APP, linked ? 'sim-out/linked.js' : manifest.modules[0]));
-    (startup ? startOnly() : background ? backgroundWheel() : run()).catch((e) => fail(`sim: ${e.stack || e}`)).then(finish);
+    (startup ? startOnly() : music ? musicWheel() : background ? backgroundWheel() : run()).catch((e) => fail(`sim: ${e.stack || e}`)).then(finish);
 });
+
+// Real bundled app and wheel telemetry with a synthetic paired display.
+// The separate browser test exercises the OAuth UI and loopback transport.
+async function musicWheel(){
+    const assert=require('assert');
+    const signal=(field,value)=>attrs[field].subs.forEach(f=>f(value));
+    const push=(field)=>[1,1,0].forEach(n=>signal(field,n));
+    const list=()=>push('statusSpecialFunctionButton'), roll=step=>signal('statusRotarySteps',127+step);
+    const click=()=>push('statusRotaryPress');
+    const parked={speedKmh:0,stage:'P',gearWire:2,rpm:780};
+    const saved=()=>JSON.parse(fs.readFileSync(path.join(DATA,'settings.json'),'utf8'));
+    await wait(800);
+    const original=sdkApp._gallery;
+    let held=false;
+    const g=sdkApp._gallery={shown:true,musicOpen:true,connected:true,paint(){},gpu:{
+        ready:true,info:{wheel:true},routeWheel(on){held=on;return true;},wheelConfirmed(){return held;}
+    }};
+    sdkApp._visible=sdkApp._pageVisible=true;
+    drive(parked);
+    await waitForTheme('christmas',true);
+    assert(!sdkApp._music);
+    const act=name=>sdkApp._action(name);
+    act('musicOn');assert(!saved().songs);
+    drive({speedKmh:50,stage:'D',gearWire:5,rpm:1800});
+    act('musicPair');assert(!sdkApp._music);
+    drive(parked);sdkApp._applyGate();
+    await waitForTheme('christmas',true);
+    g.musicOpen=true;
+    assert(sdkApp._musicParked(), 'parked music prerequisites: '+sdkApp._wheelStatus());
+    act('musicPair');
+    const m=sdkApp._music;
+    assert(m && m.server);
+    const until=Date.now()+3500;
+    while (!m.pin && Date.now()<until) await wait(20);
+    assert(m.pin);
+    let status,data;
+    const send=(op,b)=>{
+        m._dispatch('/'+op,Object.assign({token:m.token},b),{
+            writeHead(code){status=code;},end(json){data=JSON.parse(json);}
+        });
+        return status;
+    };
+    assert.strictEqual(send('pair',{pin:m.pin}),200);
+    assert(m.token && data.token===m.token);
+    act('musicOn');assert(saved().songs && saved().wheelMenu);
+    sdkApp._visible=sdkApp._pageVisible=g.shown=g.musicOpen=false;
+    const mask=Buffer.alloc(384*64,180).toString('base64');
+    const frame=seq=>send('frame',{mask,ready:true,seq});
+    const ct=sdkApp._theme;
+    roll(1);assert.strictEqual(ct.pickerKind,'music');
+    const old=m.seq;
+    click();assert.strictEqual(m.event.op,'browse');
+    roll(4);assert.strictEqual(m.event.turn,4);assert.strictEqual(frame(old),409);
+    assert.strictEqual(frame(m.seq),200);
+    click();assert.strictEqual(m.event.op,'play');
+    assert.strictEqual(send('confirm',{seq:m.seq}),200);
+    assert.strictEqual(send('confirm',{seq:m.seq}),409);
+    list();assert.strictEqual(ct.pickerKind,'park');assert(!m.showing);
+    roll(2);assert.strictEqual(sdkApp._index,2);list();
+    assert.strictEqual(sdkApp._index,0);assert(!ct.pickerRef);
+    roll(-1);assert.strictEqual(m.event.turn,-1);
+    drive({stage:'D',speedKmh:66*MPH,gearWire:6,rpm:2100,program:'S'});
+    assert(!ct.pickerRef && !m.showing);
+    // Speed is notified just before the new gear, so P at nonzero speed
+    // correctly released the lease. Wait for the next confirmed gate.
+    sdkApp._applyGate();assert(held && sdkApp._wheel.active);
+    roll(1);assert.strictEqual(ct.pickerKind,'music');
+    assert.strictEqual(frame(m.seq),200);
+    await waitForRpm(2100);
+    const row=layers.get(ct.pickerRef);
+    assert(row && row.visible && row.img.equals(ct.pickerPixels) && row.y===578);
+    assert(!sdkApp._pageVisible && !g.shown && sdkApp._index===0 && saved().theme==='christmas');
+    click();const sent=m.seq;
+    list();assert.strictEqual(ct.pickerKind,'drive');assert.strictEqual(send('confirm',{seq:sent}),409);
+    roll(2);assert.strictEqual(sdkApp._driveIndex,2);assert.strictEqual(sdkApp._index,0);
+    list();roll(2);
+    assert.strictEqual(frame(m.seq),200);
+    click();const pending=m.seq;
+    sdkApp._pickerUntil=Date.now()-1;
+    assert.strictEqual(send('confirm',{seq:pending}),409);
+    sdkApp._applyGate();assert(!ct.pickerRef && !m.showing);
+    roll(1);assert.strictEqual(frame(m.seq),200);
+    click();const refused=m.seq;
+    drive({stage:'R',gearWire:1});assert(!held && !ct.pickerRef && !m.showing);
+    assert.strictEqual(send('confirm',{seq:refused}),409);
+    drive(parked);sdkApp._applyGate();roll(1);
+    assert.strictEqual(ct.pickerKind,'music');
+    sdkApp._car.at.speedKmh=Date.now()-4000; sdkApp._applyGate();
+    assert(!held && !ct.pickerRef && !m.showing);
+    drive(parked);await waitForTheme('christmas',true);
+    act('musicOff');assert(!m.server && !m.token && !saved().songs && saved().wheelMenu);
+    roll(1);assert.strictEqual(ct.pickerKind,'park');
+    assert.strictEqual(sdkApp._index,1);
+    list();act('wheelMenu');assert(!held);
+    sdkApp._gallery=original;
+    original.close();
+    step('paired wheel input, session expiry, List priority and background Drive row');
+}
 
 async function backgroundWheel(){
     const saved=()=>JSON.parse(fs.readFileSync(path.join(DATA,'settings.json'),'utf8'));
@@ -532,11 +631,18 @@ async function backgroundWheel(){
     drive({speedKmh:60*MPH,rpm:2100,gearWire:6,program:'S'});
     await waitForRpm(2100);
     list();roll(1);
-    await wait(120);
-    const driving = sdkApp._theme, row=layers.get(driving.pickerRef);
-    if (!held || !row || !row.visible || row.y < 570 || row.y + row.h >= 652 || row.w > 410 ||
+    const driving = sdkApp._theme, deadline=Date.now()+2000;
+    let row;
+    while (Date.now()<deadline) {
+        row=layers.get(driving.pickerRef);
+        if (row && row.have && row.visible && row.img.equals(driving.pickerPixels)) break;
+        await wait(25);
+    }
+    if (!held || !row || !row.visible || !row.img.equals(driving.pickerPixels) ||
+        row.y < 570 || row.y + row.h >= 652 || row.w > 410 ||
         sdkApp._driveIndex !== 2 || saved().theme !== 'tide' || sdkApp._index !== 1)
-        fail('drive menu was not a separate compact preview');
+        fail('drive menu not delivered: wheel='+held+', row='+!!row+', index='+sdkApp._driveIndex+
+            ', centre='+sdkApp._index+', saved='+saved().theme);
     if (openCount || sdkApp._visible || gpu.visible || gpu.grabbing || gpu.claims.length) fail('Drive took over the centre screen');
     levelAt('speed',60);levelAt('rpm',2100);
     console.log('    ' + snapshot('wheel-drive.png'));

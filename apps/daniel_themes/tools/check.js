@@ -310,6 +310,22 @@ for (const file of fs.readdirSync(path.join(assetsDir, 'shared'))) {
 }
 const gallery = readJson(tree+'/assets/gallery.json') || {};
 const strip = require('../src/picker.js').STRIP;
+const musicFiles=['waiting.png','connect.png','screen.js','spotify.js','index.html','brand.svg','icon.svg','music.css'];
+for(const file of musicFiles) {
+    if (!fs.existsSync(path.join(assetsDir,'music',file))) fail('Missing companion asset '+file);
+}
+for (const key of ['musicTitle','musicPair','musicButton','musicOn','musicOff','digit0','digit9']) {
+    if (!gallery[key] || !gallery[key].alpha) fail('Missing companion caption '+key);
+}
+for(const key of Object.keys(gallery).filter(k => /^(music|digit)/.test(k))) {
+    const value=gallery[key];
+    if (require('zlib').inflateSync(Buffer.from(value.alpha,'base64')).length !== value.w*value.h ||
+        value.w>1100 || value.h>80) fail('Unexpected caption size '+key);
+}
+for(const key of ['waiting','connect']) {
+    if (require('../src/music.js').message(assetsDir,key).length !== strip.w*strip.h*4)
+        fail('Missing fallback music strip '+key);
+}
 const rows = decode(fs.readFileSync(path.join(assetsDir, 'wheel.png')));
 if (rows.width !== strip.w || rows.height !== strip.h * themesList.themes.length)
     fail('Incomplete Drive menu rows');

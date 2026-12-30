@@ -82,6 +82,21 @@ function samplePicture(assets, id, mode, native, strict) {
     return native ? buf : decode(buf);
 }
 
+// New captions use one compressed coverage plane. Original PNG captions
+// are unchanged, so enabling the companion fits the previous update quota.
+function caption(raw) {
+    if (typeof raw === 'string') return decode(Buffer.from(raw, 'base64'));
+    const width=raw.w, height=raw.h, color=parseInt(raw.color.slice(1),16);
+    const a=zlib.inflateSync(Buffer.from(raw.alpha,'base64'));
+    if (a.length !== width*height || width>W || height>H) throw Error('Invalid caption');
+    const data=Buffer.alloc(a.length*4);
+    for (let i=0; i<a.length; i++) {
+        data[4*i]=color>>16; data[4*i+1]=(color>>8)&255;
+        data[4*i+2]=color&255; data[4*i+3]=a[i];
+    }
+    return {width,height,data};
+}
+
 class Pictures {
     constructor(assets) {
         this.assets = assets;
@@ -100,7 +115,7 @@ class Pictures {
             img = samplePicture(this.assets, parts[0], parts[1], false);
         }
         else {
-            if (!this.decoded.has(key)) this.decoded.set(key,decode(Buffer.from(this.labels[key],'base64')));
+            if (!this.decoded.has(key)) this.decoded.set(key,caption(this.labels[key]));
             img = this.decoded.get(key);
         }
         const item = { imageId: ++this.seq, w: img.width, h: img.height, data: img.data, opaque:img.opaque };
@@ -139,6 +154,45 @@ function gaugeButton(f, x, mode, color) {
     MODES.forEach((m, i) => f.box(x + 252, 495 + 14 * i, 6, 6, 3, m === mode ? accent : 0x4b6177ff));
 }
 
+function musicButtons(s) {
+    const linked = s.music === 'ready' || s.music === 'asleep', pair = s.music === 'starting' || s.music === 'pair';
+    const canPair = s.parked && s.wheelStatus === 'wheel';
+    const primary = pair ? 'musicCancel' : !canPair ? '' : linked ?
+        (s.songs ? 'musicOff' : s.music === 'ready' ? 'musicOn' : '') : 'musicPair';
+    const secondary = primary !== 'musicOff' && (linked || (s.songs && !pair)) ? 'musicOff' : '';
+    return [primary,secondary,'wheelBack'];
+}
+
+function musicPanel(f,s) {
+    const buttons = musicButtons(s), busy = s.music === 'starting' || s.music === 'pair';
+    const label = !s.parked ? 'musicPark' : s.wheelStatus !== 'wheel' ? 'musicWheel' :
+        s.music === 'ready' ? (s.songs ? 'musicActive' : 'musicLinked') :
+        s.music === 'error' ? 'musicError' : s.music === 'expired' ? 'musicExpired' :
+        s.music === 'asleep' ? 'musicAsleep' : busy ? 'musicForward' : 'musicInfo';
+    f.box(0,78,W,H-78,0,0x020811ed);
+    f.box(217,103,1166,426,23,0x334e62ff);
+    f.box(219,105,1162,422,22,0x0c1a28ff);
+    f.text('musicTitle',800,155);
+    f.text(label,800,214);
+    if (busy && s.pin) {
+        f.text('musicEnter',800,265);
+        f.box(631,300,338,80,14,0x142d3cff);
+        for (let i=0; i<s.pin.length; i++)
+            f.text('digit'+s.pin[i],800+(i-2.5)*44+(i<3?-10:10),340);
+    } else {
+        f.text('musicHow',800,274);
+        f.text('musicList',800,322);
+        f.text('musicKeep',800,371);
+    }
+    buttons.forEach((b,i) => {
+        if (!b) return;
+        const x=450+i*350, selected = i === s.musicFocus;
+        if (selected) f.box(x-164,415,328,78,15,0x83ebc5ff);
+        f.box(x-161,418,322,72,13,selected ? 0x234f4cff : 0x1c3245ff);
+        f.text(b,x,454);
+    });
+}
+
 function draw(bank, state, offset) {
     const f = new Frame(bank),
         list = state.themes,
@@ -152,6 +206,18 @@ function draw(bank, state, offset) {
     f.box(44, 35, 12, 12, 6, state.status === 'live' ? 0x68efbaff : 0xd2a656ff);
     const status = state.status === 'live' && !selected ? 'preview' : state.status;
     f.text(status, 76 + bank.get(status).w / 2, 40);
+    if (state.parked && state.music !== undefined) {
+        const focused = state.focus === 'music';
+        if (focused) f.box(320,8,204,62,15,packed(color,255));
+        f.box(322,10,200,58,14,0x18283aff);
+        const musicOn = state.songs && state.wheelMenu && state.music === 'ready';
+        const tint = musicOn ? 0x86edc4ff : 0xb6cbe1ff;
+        for (let n=0; n<4; n++) {
+            const h = [14,27,20,11][n];
+            f.box(341+7*n,39-h/2,4,h,2,tint);
+        }
+        f.text(musicOn ? 'musicLive' : 'musicButton',438,39);
+    }
     if (state.wheelStatus) {
         const ready = state.wheelStatus === 'wheel';
         const tint = ready ? 0x8bf0cdff : 0xffb579ff;
@@ -213,7 +279,8 @@ function draw(bank, state, offset) {
             f.box(b.x + b.w - (on ? 61 : 95), 498, 28, 28, 14, on ? 0x0b111aff : 0xe2e8f1ff);
         }
     }
-    if (state.help) {
+    if (state.musicOpen) musicPanel(f,state);
+    else if (state.help) {
         f.box(0, 78, W, H - 78, 0, 0x030810e8);
         f.box(252, 107, 1096, 405, 22, 0x263747ff);
         f.box(254, 109, 1092, 401, 21, 0x101e2dff);
@@ -301,7 +368,8 @@ class Gallery {
         this.down = null;
         this.focus = (!this.controller && this.nativeFocus) || 'apply';
         this.slide = null;
-        this.help = false;
+        this.help = this.musicOpen = false;
+        this.musicFocus = 0;
         clearTimeout(this.sharpen);
         this.fast = false;
         this.covered = false;
@@ -348,7 +416,7 @@ class Gallery {
             if (t === 1) this.slide = null;
         }
         try {
-            const frame = draw(this.bank, Object.assign({}, this.state(), { focus: this.focus, fast:this.fast, help:this.help }), offset);
+            const frame = draw(this.bank, Object.assign({}, this.state(), { focus: this.focus, fast:this.fast, help:this.help, musicOpen:this.musicOpen, musicFocus:this.musicFocus }), offset);
             this.gpu.frame(frame);
             // Rapid turns can outlast an animation. Bound the cache on every frame.
             this.bank.prune(frame.images, this.gpu);
@@ -368,14 +436,40 @@ class Gallery {
     turn(steps) {
         if (this.focus === 'apply') this.act('browse', steps);
         else {
-            this.focus = keys[wrap(keys.indexOf(this.focus) + Math.sign(steps), keys.length)];
+            const options = this.state().parked ? keys.concat('music') : keys;
+            this.focus = options[wrap(options.indexOf(this.focus) + Math.sign(steps), options.length)];
             this.paint();
         }
+    }
+    _musicPress(index) {
+        if (!this.musicOpen) {
+            if (!this.state().parked || this.help) return;
+            this.musicOpen = true;
+            this.musicFocus = musicButtons(this.state())[0] ? 0 : 2;
+        } else {
+            const key = musicButtons(this.state())[index];
+            if (key === 'wheelBack') {
+                this.musicOpen = false;
+                if (this.state().music === 'pair' || this.state().music === 'starting') this.act('musicCancel');
+                this.focus = 'apply';
+            } else if (key) this.act(key);
+        }
+        this.paint();
     }
     knob(e) {
         if (!this.controller || !this.shown || this.covered) return;
         const prev = this.last;
         this.last = e;
+        if (this.musicOpen) {
+            if (prev && e.knob!==65535 && prev.knob!==65535 && e.knob!==prev.knob) {
+                const direction = Math.sign(((e.knob-prev.knob+32768)&65535)-32768);
+                const buttons = musicButtons(this.state());
+                do { this.musicFocus = wrap(this.musicFocus+direction,3); } while (!buttons[this.musicFocus]);
+                this.paint();
+            }
+            if (control(e.press) && (!prev || !control(prev.press))) this._musicPress(this.musicFocus);
+            return;
+        }
         if (this.help) {
             if (control(e.press) && (!prev || !control(prev.press))) { this.help = false; this.paint(); }
             return;
@@ -384,7 +478,10 @@ class Gallery {
             const steps = ((e.knob - prev.knob + 32768) & 65535) - 32768;
             if (steps && Math.abs(steps) <= 24) this.turn(steps);
         }
-        if (control(e.press) && (!prev || !control(prev.press))) this.act(this.focus);
+        if (control(e.press) && (!prev || !control(prev.press))) {
+            if (this.focus === 'music') this._musicPress();
+            else this.act(this.focus);
+        }
         const dir = (k) =>
             k === 1 || k === 2
                 ? 'up'
@@ -398,7 +495,7 @@ class Gallery {
         const d = dir(e.tilt);
         if (!d || (prev && d === dir(prev.tilt))) return;
         if (d === 'up' || d === 'down') {
-            const next={apply:'toggle',toggle:'glow',glow:'wheelMenu',wheelMenu:'apply'};
+            const next={apply:'toggle',toggle:'glow',glow:'wheelMenu',wheelMenu:this.state().parked ? 'music' : 'apply',music:'apply'};
             this.focus = d === 'up' ? 'apply' : next[this.focus] || 'toggle';
             this.paint();
         } else this.turn(d === 'right' ? 1 : -1);
@@ -411,6 +508,15 @@ class Gallery {
         const dx = x - this.down.x,
             dy = y - this.down.y;
         this.down = null;
+        if (this.musicOpen) {
+            if (Math.abs(dx)<=22 && Math.abs(dy)<=22 && y>=410 && y<=500)
+                for (let i=0; i<3; i++) if (Math.abs(x-450-i*350)<=164) { this._musicPress(i); break; }
+            return;
+        }
+        if (!this.help && y<78 && x>=320 && x<=524 && this.state().music !== undefined) {
+            this._musicPress();
+            return;
+        }
         if (this.help || (x >= 1038 && x <= 1381 && y < 78 && this.state().wheelStatus)) {
             this.help = !this.help;
             this.paint();

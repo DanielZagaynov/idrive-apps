@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.5.3 keeps the existing selection and settings,
+this directory. Version 0.6.0 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -61,7 +61,7 @@ It starts off and stays where you set it across restarts. Wait for
 **Wheel menu ready**. You can then leave the app and use another centre
 screen. Press the three-line list button on the steering wheel to open
 or cancel, roll to highlight a theme and press the roller to apply it.
-Rolling on its own also opens the selector.
+Rolling on its own also opens the selector unless Liked Songs is enabled.
 
 - In Park at zero speed, the right side shows five previews. The orange
   row follows the cursor. A check marks the applied theme. Browsing the
@@ -101,6 +101,97 @@ The foreground page preloads preview images in the background. Fast turns
 skip the slide animation, then the centre card sharpens once the knob
 stops. Only changed rows of the cluster menu need to cross the socket
 for a small movement. The cache is released when the gallery closes.
+
+### Liked Songs (optional companion, 0.6.0)
+
+**List still opens themes.** With **Wheel menu** and **Liked Songs**
+enabled, roll without pressing List to see the current track on the
+top line and a selection below. Roll again to browse. Press the roller
+to play the highlighted track on the phone you confirmed. Scrolling
+alone never starts playback. The three-line button switches directly
+back to the theme list. The music row closes after 4.5 seconds in Drive
+or 9 seconds in Park. The center display can be on a different app.
+
+The companion is experimental. It uses Spotify's
+[saved tracks](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-tracks),
+[playback state](https://developer.spotify.com/personal/documentation/web-api/reference/get-information-about-the-users-current-playback)
+and [playback controls](https://developer.spotify.com/personal/documentation/web-api/reference/start-a-users-playback)
+in a personal browser session. The iPhone and CarPlay handle audio.
+This does not expose Spotify's library through CarPlay. The companion
+requires a **live browser with internet and an SSH connection to the
+car** for the entire session. A home computer going out of range or a
+phone locking and suspending its browser or SSH app can break the
+connection. Setting up a PC once does not keep it working on the road.
+The BMW's Store connection alone cannot replace the companion.
+
+#### First setup while parked
+
+1. With Spotify Premium, create a personal Web API app in the
+   [Spotify Dashboard](https://developer.spotify.com/dashboard). Use
+   `http://127.0.0.1:43827/callback` as the exact
+   [redirect URI](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
+   Keep the client ID handy. Never enter a client secret, password or
+   token into Cluster Themes or its companion.
+2. Start Spotify on the iPhone connected to CarPlay. Open Cluster Themes
+   in Park, enable **Wheel menu**, and wait for **Wheel menu ready**.
+   Tap **Liked Songs** at the top left, then **Pair companion**.
+   You can also tilt the iDrive knob down four times from Apply and press.
+   The six-digit code is valid for five minutes. Leaving the page or
+   shifting out of Park before pairing cancels it.
+3. On a computer that can already SSH into your BMW, run
+   `node tools/music_tunnel.js` from this folder. Enter your existing
+   SSH alias or user@host and optional port. The helper uses OpenSSH
+   and opens the companion in your browser. Keep the terminal open.
+   Alternatively, use a local forward in your SSH client. Forward local
+   127.0.0.1 port 43827 to 127.0.0.1 port 43827 on the BMW. For example,
+   replace `your-bmw-alias` with your existing connection name.
+
+   ```sh
+   ssh -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:43827:127.0.0.1:43827 your-bmw-alias
+   ```
+
+4. Open `http://127.0.0.1:43827/` in the browser **on the device
+   running that forward**. Enter your Spotify client ID. Sign in on
+   Spotify's own page, check that the correct phone appears and enter
+   the code shown in the car. An SSH client on a phone would have to
+   keep forwarding while the browser is active. iPhone background use
+   and compatibility with individual SSH clients are unverified.
+5. In Cluster Themes select **Enable roller**, then **Back to gallery**.
+   Test the controls in Park. Verify that a bare turn shows the correct
+   current track and a press selects only the highlighted song. Selecting
+   a single track may replace the Spotify queue. There is no automatic
+   transfer to another player. If the active phone changes, select the
+   original phone in Spotify or reconnect.
+
+To return to theme browsing, use **Liked Songs → Turn off & disconnect**
+in Park or **Disconnect** in the companion. To restore BMW media
+controls for both the roller and List, disable **Wheel menu**. Close
+the SSH forward with Ctrl+C when finished. A new session is needed after
+an app restart or the browser closes. If the companion is inactive for
+14 seconds it pauses. After two minutes offline the link expires.
+An expired code or session can be replaced in Park.
+
+#### Data and permissions
+
+The listener starts only after **Pair companion** and binds to the BMW's
+loopback interface. It requires the pairing code, same-origin browser
+requests and a session key. Never expose this port on the local network
+or the public internet. The browser uses OAuth authorization code with
+PKCE and three scopes, `user-library-read`, `user-read-playback-state`
+and `user-modify-playback-state`. A one-use code passes through the
+local callback. The browser alone exchanges it at Spotify and keeps
+access and refresh tokens in memory. The browser displays album art
+and links to the original tracks. Its song cache reuses up to three
+50-track pages for one minute. The car receives a small display mask
+and keeps a local preference. It does not store song lists, account
+tokens, passwords or music. To revoke the grant entirely, use
+[Spotify account apps](https://www.spotify.com/account/apps/).
+
+This is an independent personal companion. No Spotify or BMW endorsement
+is implied. The white Spotify artwork in `assets/music` comes from the
+[Spotify branding kit](https://developer.spotify.com/personal/documentation/design).
+The browser and car tests use synthetic data. Real Spotify login,
+the SSH tunnel and vehicle behavior need an in-car check.
 
 ## Collection
 
@@ -189,16 +280,27 @@ node tools/test_instruments.js
 node tools/test_bars.js
 node tools/test_modes.js
 node tools/test_gallery.js
+node tools/test_music.js
+node tools/test_spotify.js
 node --expose-gc tools/sim.js
 node tools/link_sim.js ../../../mgu-store-ref
 node tools/test_launch.js
 node --expose-gc tools/sim.js --linked --background
+node --expose-gc tools/sim.js --linked --music --no-shots
 node --expose-gc tools/sim.js --linked --startup --early-tap --slow-hmi --silent-entry
 node --expose-gc tools/sim.js --linked --startup --case=reentry
 node --expose-gc tools/sim.js --linked --startup --case=late-screen
 node --expose-gc tools/sim.js --linked
 node tools/build.js --no-assets --mgu-store ../../../mgu-store-ref
 ```
+
+Run `tools/test_spotify.js` with Node 20 or newer. The optional
+`node tools/test_music_ui.js` needs desktop Playwright Core and a
+Chrome executable selected with `CHROME_PATH`. It intercepts every
+external request and uses a temporary listener on 127.0.0.1 port 43827.
+Close any existing pairing tunnel first. The installer and car run
+without Playwright. Add `--no-shots` for slower hosts to skip desktop
+PNG encoding during signal timing checks.
 
 The simulator drives the app and its cluster client against a local
 protocol stand-in. It covers page visibility, browsing without applying,

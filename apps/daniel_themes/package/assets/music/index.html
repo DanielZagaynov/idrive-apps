@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Liked Songs · Cluster Themes</title>
+  <link href="/music.css" rel="stylesheet">
+  <script defer src="/spotify.js"></script>
+  <script defer src="/screen.js"></script>
+</head>
+<body>
+  <main>
+    <header><span><b></b> CLUSTER THEMES</span><span id="link">SETUP</span></header>
+    <section class="heading">
+      <h1>Liked Songs</h1>
+      <a href="https://open.spotify.com/collection/tracks" target="_blank" rel="noopener noreferrer"><img alt="Spotify" width="106" src="/brand.svg"></a>
+    </section>
+    <p class="alert" role="status" id="notice"></p>
+    <section id="auth">
+      <p>Set up while parked. This browser controls Spotify on your phone. Leave the browser and the SSH connection open.</p>
+      <details open>
+        <summary>Get a personal client ID</summary>
+        <ol>
+          <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer">Spotify Dashboard</a> using your Premium account. Create a personal Web API app.</li>
+          <li>Register this exact redirect URI.<code>http://127.0.0.1:43827/callback</code></li>
+          <li>Copy the client ID from app settings. Keep the client secret private.</li>
+        </ol>
+      </details>
+      <form id="sign">
+        <label for="client">Client ID</label>
+        <input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" pattern="[a-fA-F0-9]{32}" maxlength="32" placeholder="32 characters" required>
+        <button>Continue to Spotify</button>
+      </form>
+      <p class="muted">You’ll be asked to read your saved tracks, check playback and change the track. Only sign in on Spotify’s website.</p>
+    </section>
+    <section id="pair" hidden>
+      <p>Start Spotify on the phone connected to CarPlay. Confirm that the phone below is yours.</p>
+      <div class="device"><strong id="device">Checking playback…</strong><button id="check" class="small">Refresh</button></div>
+      <form id="attach">
+        <label for="pin">Code shown in Cluster Themes</label>
+        <input id="pin" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required>
+        <button id="pairButton" disabled>Pair this phone</button>
+      </form>
+      <p class="muted">In Park, select Liked Songs and Pair companion on the center display. The code expires after five minutes.</p>
+    </section>
+    <section id="connected" hidden>
+      <div class="device"><strong id="bound"></strong><span>Paired phone</span></div>
+      <section class="song" id="current" hidden>
+        <img alt="" width="82" height="82" hidden>
+        <div><small>NOW PLAYING</small><a target="_blank" rel="noopener noreferrer"></a><p></p></div>
+      </section>
+      <section class="song" id="choice" hidden>
+        <img alt="" width="82" height="82" hidden>
+        <div><small>HIGHLIGHTED</small><a target="_blank" rel="noopener noreferrer"></a><p></p></div>
+      </section>
+      <p id="instructions">In Cluster Themes, choose Enable roller. Roll to highlight a Liked Song and press to play. The three-line button still opens themes.</p>
+      <p class="muted">Selecting a track can replace the current Spotify queue. If the browser sleeps, the picker may stop responding. Reconnect while parked.</p>
+    </section>
+    <button id="end" class="secondary" hidden>Disconnect</button>
+    <footer>Spotify tokens stay in this browser session. The car gets a small display image. Disconnect to clear the session or <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">remove app access</a> anytime.</footer>
+  </main>
+</body>
+</html>
