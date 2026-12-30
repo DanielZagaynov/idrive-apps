@@ -1,0 +1,101 @@
+'use strict';
+// These are receipts, never inputs to the vehicle-state checks. Keep only
+// bounded scalars. A changing enum is not evidence of a pedal press.
+function scalar(value) {
+    if (typeof value === 'boolean' || Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.length <= 80 && /^[A-Za-z0-9_.+-]+$/.test(value)) return value;
+    return null;
+}
+function show(value) {
+    if (value === null) return 'unreadable';
+    if (value === undefined) return 'no member';
+    const text = String(value);
+    return text.length > 32 ? text.slice(0, 29) + '...' : text;
+}
+function read(record, key) {
+    return record && typeof record === 'object' && Object.prototype.hasOwnProperty.call(record, key)
+        ? scalar(record[key])
+        : undefined;
+}
+function age(sample, now) {
+    return now < sample.t || now - sample.t >= 2500 ? ' (old)' : '';
+}
+// Put the packet count on the first screen when it fits. The second screen
+// always has the totals, even when the SDK reports a long enum name.
+function withCount(line, count) {
+    const full = line + ' / ' + count + (count === 1 ? ' msg' : ' msgs');
+    return full.length <= 56 ? full : line;
+}
+class PedalReadings {
+    constructor(now) {
+        this.now = now;
+        this.reset();
+    }
+    reset() {
+        this.gas = null;
+        this.brakeDsc = null;
+        this.brakeA4A = null;
+    }
+    accept(key, record) {
+        if (key === 'gas') {
+            const gas = this.gas || (this.gas = {});
+            gas.quality = read(record, 'qualifierActualValueAngleAcceleratorPedal');
+            gas.virtual = read(record, 'actualValueAngleAcceleratorPedalVirtual');
+            gas.gradient = read(record, 'gradientActualValueAngleAcceleratorPedal');
+            gas.alive = read(record, 'aliveAngleAcceleratorPedal');
+            return;
+        }
+        if (key !== 'brakeDsc' && key !== 'brakeA4A') return;
+        const s = this[key] || (this[key] = { packets: 0, changes: 0 });
+        const v = read(record, 'statusBrakingDriver');
+        if (v != null && s.value != null && v !== s.value) s.changes++;
+        s.value = v;
+        s.packets++;
+        s.t = this.now();
+    }
+    pages(monitor) {
+        const now = this.now();
+        const link = (key) => monitor.connections[key] || 'waiting';
+        const brake = (name, key) => {
+            const s = this[key];
+            if (!s) return name + ': ' + link(key);
+            return withCount(
+                name +
+                    ': ' +
+                    show(s.value) +
+                    age(s, now) +
+                    ' / ' +
+                    s.changes +
+                    (s.changes === 1 ? ' change' : ' changes'),
+                s.packets
+            );
+        };
+        const gas = monitor.samples.gas;
+        const extra = (k) => (this.gas ? show(this.gas[k]) : '-');
+        const angle = !gas
+            ? link('gas')
+            : (gas.v === null ? 'invalid ' + gas.reason : gas.v + ' raw') + age(gas, now);
+        const range =
+            gas && gas.count
+                ? gas.low + ' to ' + gas.high + ' / ' + gas.count + ' in range'
+                : 'no in-range samples';
+        return [
+            [
+                gas ? withCount('Gas actual: ' + angle, gas.count + (gas.rejected || 0)) : 'Gas actual: ' + angle,
+                'Gas qualifier: ' + extra('quality'),
+                brake('DSC brake', 'brakeDsc'),
+                brake('A4A brake', 'brakeA4A')
+            ],
+            [
+                'Gas: ' + range + ' / ' + ((gas && gas.rejected) || 0) + ' rejected',
+                'Virtual gas raw: ' + extra('virtual'),
+                'Gradient: ' + extra('gradient') + ' / Alive: ' + extra('alive'),
+                'Brake packets: DSC ' +
+                    (this.brakeDsc ? this.brakeDsc.packets : 0) +
+                    ' / A4A ' +
+                    (this.brakeA4A ? this.brakeA4A.packets : 0)
+            ]
+        ];
+    }
+}
+module.exports = { PedalReadings };

@@ -1,6 +1,6 @@
 {
   "name": "daniel_crosstown",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Read-only input monitor for Crosstown on iDrive 7",
   "private": false,
   "main": "javascript/runner.js",

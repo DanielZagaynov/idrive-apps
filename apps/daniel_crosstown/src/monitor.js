@@ -2,6 +2,7 @@
 // Pure input observer. No vehicle commands, diagnostics, networking or storage.
 const { candidate } = require('./torque.js');
 const { Controls, wheel, wheelFields } = require('./controls.js');
+const { PedalReadings } = require('./pedal_readings.js');
 const fields = {
     [wheel]: wheelFields,
     'de.bmw.infotainment.vehicle.Vehicle2': { statusCarSpeed2: ['speed', 'speedVehicleCentreOfGravity', true] },
@@ -19,7 +20,11 @@ const fields = {
         ActualSteeringAngleDriver: ['angle', 'actualValueSteeringAngleDriver'],
         actualSteeringAngleDriverNoCRC: ['alternate', 'actualValueSteeringAngleDriver']
     },
-    'de.bmw.powertrain.AcceleratorPedal': { AngleAcceleratorPedal: ['gas', 'actualValueAngleAcceleratorPedal'] }
+    'de.bmw.powertrain.AcceleratorPedal': { AngleAcceleratorPedal: ['gas', 'actualValueAngleAcceleratorPedal'] },
+    'de.bmw.chassis.VehicleStabilizationManagement': {
+        StabilizationManagement: ['brakeDsc', 'statusBrakingDriver']
+    },
+    'de.bmw.infotainment.vehicle.A4A': { statusA4AFDRControl: ['brakeA4A', 'statusBrakingDriver'] }
 };
 const enums = {
     stage: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' },
@@ -69,11 +74,13 @@ class Monitor {
     constructor(now) {
         this.now = now || Date.now;
         this.controls = new Controls();
+        this.pedals = new PedalReadings(this.now);
         this.connections = Object.create(null);
         this.reset();
     }
     reset() {
         this.controls.reset();
+        this.pedals.reset();
         this.passive = null;
         this.names = Object.create(null);
         this.samples = Object.create(null);
@@ -108,6 +115,7 @@ class Monitor {
     }
     clearCounts() {
         this.controls.reset();
+        this.pedals.reset();
         this.passive = null;
         ['angle', 'alternate', 'gas'].forEach((k) => {
             delete this.samples[k];
@@ -154,6 +162,22 @@ class Monitor {
         const s = this.samples[k],
             age = s && this.now() - s.t;
         return s && age >= 0 && age < 2500 ? s.v : null;
+    }
+    // For a frozen diagnostic only. Never use this as a gameplay gate.
+    canInspectPedals() {
+        const compatible = (key, expected) => {
+            const s = this.samples[key];
+            return !s || s.v === null || s.v === expected;
+        };
+        return (
+            this.value('speed') === 0 &&
+            this.value('engine') === 'off' &&
+            compatible('stage', 'P') &&
+            compatible('selection', 'P') &&
+            compatible('state', 'standby') &&
+            compatible('rpm', 0) &&
+            compatible('parkBrake', 'set')
+        );
     }
     // This is a static receipt summary, never a driving or game permission.
     inputSnapshot() {
@@ -308,14 +332,19 @@ class Observer {
                     const accept = (v) => {
                         if (!this.active) return;
                         revision++;
+                        const key = spec[0];
+                        const driverBrake = key === 'brakeDsc' || key === 'brakeA4A';
                         try {
+                            if (driverBrake || key === 'gas') this.monitor.pedals.accept(key, v);
+                            if (driverBrake) return;
                             this.monitor.controls.accept(spec[0], v, spec[1]);
                             if (name === wheel) return;
                             if (spec[0] === 'angle' || spec[0] === 'alternate')
                                 this.monitor.observeSteering(spec[0], v);
                             this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);
                         } catch (e) {
-                            this.monitor.put(spec[0], null);
+                            if (driverBrake || key === 'gas') this.monitor.pedals.accept(key, null);
+                            if (!driverBrake) this.monitor.put(key, null);
                         }
                     };
                     if (typeof a.subscribe === 'function') {

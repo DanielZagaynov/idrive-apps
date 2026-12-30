@@ -159,6 +159,22 @@
         "AngleAcceleratorPedal": "s"
       }
     },
+    "de.bmw.chassis.VehicleStabilizationManagement": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "StabilizationManagement": "s"
+      }
+    },
+    "de.bmw.infotainment.vehicle.A4A": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusA4AFDRControl": "s"
+      }
+    },
     "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
       "instances": [
         "1"

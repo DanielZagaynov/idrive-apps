@@ -1,6 +1,16 @@
-# Crosstown Inputs 0.1.5
+# Crosstown Inputs 0.1.6
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
+
+## Pedal readings
+
+With the vehicle secured in Park, parking brake applied, drive-ready and engine off, leave both pedals untouched. Open **Crosstown Inputs**, wait 5 to 10 seconds, then select **Pedal readings**. One photo of the first screen is enough for a baseline. **More pedal data** shows details from that same instant. Select **Back to overview** and **Pedal readings** again to refresh. There is no need to run the name search again.
+
+The first screen shows the actual accelerator angle in raw counts, its raw qualifier and two subscriptions to the driver braking status. **DSC brake** reads the stabilization management message. **A4A brake** reads the infotainment message. Both may relay the same source. **Msgs** counts received messages, even repeated or invalid ones. **Changes** counts differences between consecutive readable statuses, including any changes in validity. Neither count indicates pedal travel, pressure or how many times someone pressed a pedal.
+
+**No packets** means no notification has arrived since opening or resetting. **No member** means the notification lacked the expected field. An invalid gas reading such as 4095 is never treated as zero. **Old** means the last message was at least 2.5 seconds old at capture or the clock moved backwards. A raw count within 0 to 4000 still needs a meaningful qualifier and independent confirmation. The virtual value, gradient and message counter on the second screen are raw context only.
+
+The snapshot requires recent zero speed and engine off and refuses known conflicting vehicle states. A missing RPM or parking brake reading still blocks the live overview. This tool cannot confirm that the vehicle is secure. No pedal is mapped to gameplay.
 
 ## Find pedal signals
 
@@ -52,6 +62,7 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
     node tools/test.js
     node tools/test_controls.js
     node tools/test_pedals.js
+    node tools/test_readings.js
     node tools/test_torque.js
     node tools/sim.js
     node tools/soak.js

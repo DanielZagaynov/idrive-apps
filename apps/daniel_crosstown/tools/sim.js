@@ -136,7 +136,8 @@ class OnlineApp extends EventEmitter {
     }
 }
 const { fields } = require('../src/monitor');
-const sinks = {};
+const sinks = {},
+    packets = {};
 const sdk = {
     buildTypedProxy(name, instance) {
         assert.strictEqual(instance, '1');
@@ -145,6 +146,7 @@ const sdk = {
             const attr = fields[name][field];
             p[field] = {
                 subscribe: (fn) => {
+                    packets[attr[0]] = fn;
                     sinks[attr[0]] = (x) => fn({ [attr[1]]: x });
                 }
             };
@@ -200,7 +202,7 @@ async function run() {
     assert.strictEqual(availability, 'ENABLED');
     await rhmi.openEntryState(appDescription.application.entryPoints[0].uuid);
     await settle();
-    assert.strictEqual(Object.keys(sinks).length, 13);
+    assert.strictEqual(Object.keys(sinks).length, 15);
     sinks.stage('P');
     sinks.state('WOHNEN');
     sinks.angle(0xf97f);
@@ -264,13 +266,69 @@ async function run() {
     expect('crosstownStatus', 'Text', 'Right roller: +2 / -1');
     expect('crosstownState', 'Text', 'Roller click: 1 / Menu: 1');
     expect('crosstownWheel', 'Text', 'Paddles: no named input');
-    expect('crosstownGas', 'Text', 'Foot brake: no named input');
+    expect('crosstownGas', 'Text', 'Foot brake: see Pedal readings');
     press('crosstownInputs');
     await settle();
     expect('crosstownStatus', 'Text', 'Gas: invalid 4095');
     press('crosstownInputs');
     await settle();
     expect('crosstownInputs', 'Text', 'Wheel and pedals');
+    sinks.speed(0);
+    sinks.engine(0);
+    sinks.selection(3);
+    sinks.state(5);
+    packets.gas({
+        actualValueAngleAcceleratorPedal: 4095,
+        qualifierActualValueAngleAcceleratorPedal: 'INVALID',
+        actualValueAngleAcceleratorPedalVirtual: 75,
+        gradientActualValueAngleAcceleratorPedal: 7,
+        aliveAngleAcceleratorPedal: 3
+    });
+    sinks.brakeDsc(0);
+    sinks.brakeDsc(0);
+    sinks.brakeA4A('A');
+    sinks.brakeA4A('B');
+    press('crosstownReadings', true);
+    await settle();
+    page('Simulated pedal readings');
+    expect('crosstownStatus', 'Text', 'Gas actual: invalid 4095 / 2 msgs');
+    expect('crosstownState', 'Text', 'Gas qualifier: INVALID');
+    expect('crosstownWheel', 'Text', 'DSC brake: 0 / 0 changes / 2 msgs');
+    expect('crosstownGas', 'Text', 'A4A brake: B / 1 change / 2 msgs');
+    expect('crosstownReadings', 'Text', 'More pedal data');
+    sinks.gas(1200);
+    sinks.brakeDsc(1);
+    instance._render(false);
+    await settle();
+    expect('crosstownStatus', 'Text', 'Gas actual: invalid 4095 / 2 msgs');
+    expect('crosstownWheel', 'Text', 'DSC brake: 0 / 0 changes / 2 msgs');
+    press('crosstownReadings');
+    await settle();
+    expect('crosstownStatus', 'Text', 'Gas: no in-range samples / 2 rejected');
+    expect('crosstownState', 'Text', 'Virtual gas raw: 75');
+    expect('crosstownWheel', 'Text', 'Gradient: 7 / Alive: 3');
+    expect('crosstownGas', 'Text', 'Brake packets: DSC 2 / A4A 2');
+    press('crosstownReadings');
+    await settle();
+    expect('crosstownReadings', 'Text', 'Pedal readings');
+    expect('crosstownWheel', 'Text', 'Live inputs hidden');
+    sinks.speed(0);
+    sinks.engine(0);
+    press('crosstownReadings');
+    await settle();
+    expect('crosstownStatus', 'Text', 'Gas actual: 1200 raw / 3 msgs');
+    sinks.speed(3);
+    instance._render(false);
+    await settle();
+    expect('crosstownWheel', 'Text', 'Live inputs hidden');
+    sinks.speed(0);
+    instance._render(false);
+    await settle();
+    expect('crosstownStatus', 'Text', 'Pedal readings unavailable');
+    press('crosstownReset');
+    await settle();
+    assert.strictEqual(instance._monitor.pedals.brakeDsc, null);
+    assert.strictEqual(instance._readings, null);
     const pedals = require('../src/pedals');
     let checks = 0;
     pedals.lookup = (cb) => {
@@ -315,12 +373,28 @@ async function run() {
     assert.strictEqual(cancelled, 1);
     press('crosstownReset');
     await settle();
+    sinks.speed(0);
+    sinks.engine(0);
+    press('crosstownPedals');
+    await settle();
+    press('crosstownReadings');
+    await settle();
+    assert.strictEqual(cancelled, 2);
+    expect('crosstownStatus', 'Text', 'Gas actual: no packets');
+    expect('crosstownWheel', 'Text', 'DSC brake: no packets');
+    expect('crosstownGas', 'Text', 'A4A brake: no packets');
+    press('crosstownReset');
+    await settle();
     instance.emit('appStatusProxyReady');
     await settle();
     assert(activeReports > 0 && visibleReports > 0);
     instance.emit('changeVisibility', { visible: false });
     await settle();
     assert(!instance._observer.active && hiddenReports === 1);
+    sinks.brakeA4A('IGNORED');
+    sinks.gas(4000);
+    assert.strictEqual(instance._monitor.pedals.brakeA4A, null);
+    assert.strictEqual(instance._monitor.pedals.gas, null);
     openState.emit('visible', { visible: true });
     await settle();
     assert(instance._observer.active);

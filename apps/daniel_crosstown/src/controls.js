@@ -120,7 +120,9 @@ class Controls {
         const summary = (tag) => {
             const records = hits.filter((h) => h.tag === tag);
             return !records.length
-                ? 'no named input'
+                ? tag === 'foot'
+                    ? 'see Pedal readings'
+                    : 'no named input'
                 : records.length + ' possible / ' + records.reduce((sum, h) => sum + h.changes, 0) + ' changes';
         };
         const gas = monitor.samples.gas;

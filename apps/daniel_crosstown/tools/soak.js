@@ -14,6 +14,8 @@ app.modules.forEach((file) => {
 });
 let t = 100000;
 const m = new Monitor(() => t);
+const gas = { actualValueAngleAcceleratorPedal: 0, qualifierActualValueAngleAcceleratorPedal: 1 },
+    driver = { statusBrakingDriver: 0 };
 const a = { actualValueSteeringAngleDriver: 65407 },
     b = { actualValueSteeringAngleDriver: 32767 };
 let peak = 0;
@@ -31,6 +33,10 @@ for (let i = 0; i < 720000; i++) {
     }
     m.controls.accept('angle', a);
     m.controls.accept('alternate', b);
+    m.pedals.accept('gas', gas);
+    m.put('gas', gas.actualValueAngleAcceleratorPedal);
+    m.pedals.accept('brakeDsc', driver);
+    m.pedals.accept('brakeA4A', driver);
     if (i % 100 === 0) {
         m.controls.accept('roll', 127);
         m.controls.accept('menu', 0);
@@ -42,6 +48,7 @@ for (let i = 0; i < 720000; i++) {
     m.put('alternate', b.actualValueSteeringAngleDriver);
     if (i % 60000 === 0) detail = Object.freeze(m.inputSnapshot());
     if (i % 100 === 0) {
+        assert.strictEqual(m.pedals.pages(m).length, 2);
         assert.strictEqual(m.rows(detail).length, 4);
         assert.strictEqual(m.rows(null)[2], 'Live inputs hidden');
         assert.strictEqual(m.passivePage(), null);
@@ -56,10 +63,13 @@ for (const k of ['angle', 'alternate']) {
 }
 assert.strictEqual(m.samples.rpm.rejected, 3600);
 assert.strictEqual(m.samples.parkBrake.rejected, 3600);
+assert.strictEqual(m.pedals.brakeDsc.packets, 720000);
+assert.strictEqual(m.pedals.brakeA4A.changes, 0);
+assert.strictEqual(m.count('gas'), 720000);
 m.reset();
 assert.strictEqual(m.count('angle'), 0);
 console.log(
-    'One simulated hour, 1,440,000 steering notifications, 7200 refreshes passed. Desktop RSS start/peak MiB:',
+    'One simulated hour, 1,440,000 steering and 2,160,000 pedal notifications, 7200 refreshes passed. Desktop RSS start/peak MiB:',
     (start / 1048576).toFixed(1),
     (peak / 1048576).toFixed(1)
 );

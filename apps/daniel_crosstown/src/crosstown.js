@@ -12,6 +12,7 @@ const C = {
     state: 'crosstownState',
     wheel: 'crosstownWheel',
     gas: 'crosstownGas',
+    readings: 'crosstownReadings',
     pedals: 'crosstownPedals',
     inputs: 'crosstownInputs',
     torque: 'crosstownTorque',
@@ -78,7 +79,19 @@ class Crosstown extends OnlineApp {
             this._components[name] = rhmi.getByName(name);
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
+        this._bind(C.readings, () => {
+            if (this._readings) {
+                this._readings.shift();
+                if (!this._readings.length) this._readings = null;
+            } else {
+                this._endPedals();
+                this._inputs = this._detail = this._signals = this._torque = null;
+                this._readings = this._monitor.canInspectPedals() ? this._monitor.pedals.pages(this._monitor) : [];
+            }
+            this._render(false);
+        });
         this._bind(C.pedals, () => {
+            this._readings = null;
             if (this._pedalPages) {
                 this._pedalPages.shift();
                 if (!this._pedalPages.length) this._endPedals();
@@ -305,12 +318,23 @@ class Crosstown extends OnlineApp {
     }
 
     _endPedals() {
+        this._readings = null;
         if (this._pedalCancel) this._pedalCancel();
         this._pedalCancel = null;
         this._pedalPages = null;
     }
     _render(force) {
         if (!this._visible || this._stopping) return;
+        if (this._readings && (!this._readings.length || !this._monitor.canInspectPedals())) {
+            this._readings = [
+                [
+                    'Pedal readings unavailable',
+                    'Check Park and standby',
+                    'Leave pedals untouched',
+                    'Return to overview to retry'
+                ]
+            ];
+        }
         if (this._pedalCancel && (this._monitor.value('speed') !== 0 || this._monitor.value('engine') !== 'off')) {
             this._endPedals();
             this._pedalPages = [
@@ -324,13 +348,15 @@ class Crosstown extends OnlineApp {
         }
         const screen = this._pedalCancel
             ? ['Checking pedal names', 'Reading local metadata', 'Leave pedals untouched', 'Read only']
-            : this._pedalPages && this._pedalPages[0];
+            : this._readings
+              ? this._readings[0]
+              : this._pedalPages && this._pedalPages[0];
         const rows = this._monitor.rows(
             screen ? screen : this._inputs ? this._inputs[0] : this._torque || this._detail
         );
         if (rows[3] === 'No game or cluster output') {
             // A changing process ID distinguishes a relaunch from a hidden screen.
-            rows[3] = 'Inputs 0.1.5  |  Session ' + process.pid;
+            rows[3] = 'Inputs 0.1.6  |  Session ' + process.pid;
         }
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
@@ -349,27 +375,34 @@ class Crosstown extends OnlineApp {
                   ? this._pedalPages.length > 1
                       ? 'Next pedal signal'
                       : 'Back to overview'
-                  : 'Find pedal signals'
+                  : 'Find pedal signals',
+            this._readings
+                ? this._readings.length > 1
+                    ? 'More pedal data'
+                    : 'Back to overview'
+                : 'Pedal readings'
         );
-        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque, C.inputs, C.pedals].forEach((id, i) => {
-            const comp = this._components[id],
-                line = rows[i];
-            if (force) delete this._sent[id];
-            if (!comp || this._pending[id] || this._sent[id] === line) return;
-            this._pending[id] = true;
-            this._sent[id] = line;
-            Promise.resolve()
-                .then(() => {
-                    if (this._visible && !this._stopping) return comp.setValue(0, 'Text', line, 'Text');
-                    delete this._sent[id];
-                })
-                .catch(() => {
-                    delete this._sent[id];
-                })
-                .then(() => {
-                    delete this._pending[id];
-                });
-        });
+        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque, C.inputs, C.pedals, C.readings].forEach(
+            (id, i) => {
+                const comp = this._components[id],
+                    line = rows[i];
+                if (force) delete this._sent[id];
+                if (!comp || this._pending[id] || this._sent[id] === line) return;
+                this._pending[id] = true;
+                this._sent[id] = line;
+                Promise.resolve()
+                    .then(() => {
+                        if (this._visible && !this._stopping) return comp.setValue(0, 'Text', line, 'Text');
+                        delete this._sent[id];
+                    })
+                    .catch(() => {
+                        delete this._sent[id];
+                    })
+                    .then(() => {
+                        delete this._pending[id];
+                    });
+            }
+        );
     }
 }
 new Crosstown().start().catch((e) => logger.error(e.message));
