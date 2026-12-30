@@ -61,7 +61,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_LANEHOP_PLAY",
+                "value": "SID_LANEHOP_OPEN_LIBRARY",
                 "type": "StringId"
               }
             }
@@ -113,7 +113,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_LANEHOP_STARTING_LANE_HOP",
+                "value": "SID_LANEHOP_STARTING_GAMES",
                 "type": "StringId"
               }
             }
@@ -165,7 +165,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_LANEHOP_STARTING_LANE_HOP",
+                "value": "SID_LANEHOP_STARTING_GAMES",
                 "type": "StringId"
               }
             }

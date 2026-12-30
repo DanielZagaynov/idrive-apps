@@ -170,6 +170,40 @@ hmis.forEach((hmi) => {
 });
 if (!(application.entryPoints || []).length) fail('rhmiData/application.json has no entry point (tile)');
 
+/* ---- offline library assets ---- */
+if (!pkg.files || pkg.files.indexOf('assets') < 0) fail('package files must include assets');
+try {
+    const { catalog } = require('../src/catalog.js');
+    const { dimensions } = require('../src/covers.js');
+    const zlib = require('zlib');
+    const folder = path.join(APP, tree, 'assets', 'library');
+    const expected = [501, 502, 503];
+    for (const game of catalog) expected.push(game.art, game.art + 100, game.art + 200);
+    if (catalog.length !== 12 || new Set(catalog.map(g => g.id)).size !== catalog.length ||
+        new Set(expected).size !== expected.length) fail('unexpected or duplicate game ids');
+    const names = expected.map(n => n + '.bin').sort();
+    if (names.join() !== fs.readdirSync(folder).sort().join()) fail('artwork does not match the game list');
+    let bytes = 0;
+    for (const id of expected) {
+        const file = fs.readFileSync(path.join(folder, id + '.bin'));
+        const [w, h] = dimensions(id);
+        const size = w * h * 4 + 20;
+        if (file.length < 9 || file.length > 1500000 || file.readUInt32LE(0) !== w || file.readUInt32LE(4) !== h) {
+            fail('bad image header ' + id);
+            continue;
+        }
+        const raw = zlib.inflateSync(file.slice(8), { maxOutputLength: size });
+        if (raw.length !== size || !raw.slice(0, 20).equals(Buffer.alloc(20))) fail('bad image payload ' + id);
+        if (id < 200) {
+            for (let i = 23; i < raw.length; i += 4) {
+                if (raw[i] !== 255) { fail('expected opaque card ' + id); break; }
+            }
+        }
+        bytes += size;
+    }
+    if (bytes > 22 * 1048576) fail('decoded library assets exceed 22 MiB');
+} catch (e) { fail('library artwork: ' + e.message); }
+
 if (errors.length) {
     console.error(errors.map((e) => `FAIL ${e}`).join('\n'));
     process.exitCode = 1;

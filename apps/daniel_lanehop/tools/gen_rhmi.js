@@ -6,7 +6,7 @@
  *   package/rhmiData/variantGroups/Common/texts/{en_GB,en_US}.json
  *
  * Pages:
- *   ST_Lanehop_Main    LT_State_Wide: status (best score, or why it can't start), "Play"
+ *   ST_Lanehop_Main    LT_State_Wide: status and "Open library"
  *   ST_Lanehop_Embed   LT_State_A4A_WelcomeApp: mgu-render draws the game into
  *                      it (embed placement)
  *   ST_Lanehop_Layer   LT_State_Wide: the host page while mgu-render draws on its
@@ -46,15 +46,15 @@ function state(id, name, titleId, title, parent, components, widget) {
 
 /* ---- the app's pages ---- */
 
-const TITLE = 'Lane Hop';   // the tile's and the pages' title (SID_LANEHOP_TITLE)
+const TITLE = 'Games';   // the tile's and the pages' title (SID_LANEHOP_TITLE)
 
 const STATES = [
     state(1, 'ST_Lanehop_Main', 10, TITLE, null, [
         text(20, 'lanehopStatus', 'Starting'),
-        button(21, 'lanehopPlay', 'Play')
+        button(21, 'lanehopPlay', 'Open library')
     ]),
-    state(2, 'ST_Lanehop_Embed', 11, TITLE, 1, [button(30, 'lanehopEmbedFocus', 'Starting Lane Hop…')], 'LT_State_A4A_WelcomeApp'),
-    state(3, 'ST_Lanehop_Layer', 12, TITLE, 1, [button(40, 'lanehopLayerFocus', 'Starting Lane Hop…')])
+    state(2, 'ST_Lanehop_Embed', 11, TITLE, 1, [button(30, 'lanehopEmbedFocus', 'Starting Games…')], 'LT_State_A4A_WelcomeApp'),
+    state(3, 'ST_Lanehop_Layer', 12, TITLE, 1, [button(40, 'lanehopLayerFocus', 'Starting Games…')])
 ];
 
 function statesFor(hmi) {

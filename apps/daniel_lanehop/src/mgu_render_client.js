@@ -69,13 +69,21 @@ function msg(type, payload) {
 }
 function words(u32) { return Buffer.from(u32.buffer, u32.byteOffset, u32.byteLength); }
 function u32msg(type, arr) { return msg(type, words(new Uint32Array(arr))); }
-function premultiply(d) {
-    const b = Buffer.allocUnsafe(d.length);
+function premultiply(d, b) {
     for (let i = 0; i < d.length; i += 4) {
         const a = d[i + 3];
         b[i] = (d[i] * a + 127) / 255; b[i + 1] = (d[i + 1] * a + 127) / 255; b[i + 2] = (d[i + 2] * a + 127) / 255; b[i + 3] = a;
     }
     return b;
+}
+// Each decoded cover owns one immutable upload. The socket can retain it
+// after an eviction without any chance of the next poster changing its bytes.
+function newImage(imageId, w, h, storage) {
+    const packet = storage || Buffer.allocUnsafe(20 + w * h * 4);
+    if (packet.length !== 20 + w * h * 4) throw new Error('Invalid image length');
+    packet.writeUInt32LE(M.IMAGE, 0); packet.writeUInt32LE(packet.length - 8, 4);
+    packet.writeUInt32LE(imageId, 8); packet.writeUInt32LE(w, 12); packet.writeUInt32LE(h, 16);
+    return { imageId, w, h, packet, data: packet.slice(20) };
 }
 function rect(b, at) { return { x: b.readInt32LE(at), y: b.readInt32LE(at + 4), w: b.readInt32LE(at + 8), h: b.readInt32LE(at + 12) }; }
 
@@ -175,9 +183,13 @@ class RenderClient extends EventEmitter {
         this.sent.atlas.clear(); this.sent.ramp.clear(); this.sent.layer.clear(); this.sent.image.clear();
         this.imageBytes = 0; this.waiting = false;
     }
-    _write(b) {
-        if (this.fd !== null) { fs.writeSync(this.fd, b); return true; }
-        return this.sock && this.connected ? this.sock.write(b) : false;
+    _write(b, flushed) {
+        if (this.fd !== null) {
+            fs.writeSync(this.fd, b);
+            if (flushed) flushed();
+            return true;
+        }
+        return this.sock && this.connected ? this.sock.write(b, flushed) : false;
     }
 
     _data(d) {
@@ -431,9 +443,13 @@ class RenderClient extends EventEmitter {
             if (!old) return;            // all held pictures are on this frame: this one draws nothing
             this._dropSent(old[0]);
         }
-        const head = Buffer.alloc(12);
-        head.writeUInt32LE(id, 0); head.writeUInt32LE(img.w, 4); head.writeUInt32LE(img.h, 8);
-        this._write(msg(M.IMAGE, Buffer.concat([head, premultiply(img.data)])));
+        let packet = img.packet;
+        if (!packet) {
+            const upload = newImage(id, img.w, img.h);
+            premultiply(img.data, upload.data);
+            packet = upload.packet;
+        }
+        this._write(packet);
         this.sent.image.set(id, { bytes, used: this.useSeq });
         this.imageBytes += bytes;
     }
@@ -458,8 +474,17 @@ class RenderClient extends EventEmitter {
     frameWords(u32) {
         if (!this.ready || !this.native || !this.placement) return false;
         this.waiting = true;
-        return this._write(msg(M.FRAME, words(u32)));
+        // TICK normally follows the socket's write callback. Reuse its
+        // backing store only after the write has actually completed.
+        const bytes = u32.byteLength;
+        const b = this.freeFrame && this.freeFrame.length >= bytes + 8
+            ? this.freeFrame : Buffer.allocUnsafe(Math.max(131072, bytes + 8));
+        this.freeFrame = null;
+        b.writeUInt32LE(M.FRAME, 0);
+        b.writeUInt32LE(bytes, 4);
+        words(u32).copy(b, 8);
+        return this._write(b.slice(0, bytes + 8), () => { this.freeFrame = b; });
     }
 }
 
-module.exports = { RenderClient, SOCKETS, imageOp, OP_IMAGE, videoOp, OP_VIDEO };
+module.exports = { RenderClient, SOCKETS, imageOp, OP_IMAGE, videoOp, OP_VIDEO, newImage, premultiply };

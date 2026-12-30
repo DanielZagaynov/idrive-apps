@@ -1,9 +1,9 @@
 'use strict';
 // Inspect the actual native protocol, independently of the JS operation writer.
 // The car renderer accepts either winding and triangles with a repeated vertex.
-const sizes = { 1: 2, 2: 6, 15: 10 };
+const sizes = { 1: 2, 2: 6, 4: 7, 15: 10, 18: 7 };
 
-function inspect(words) {
+function inspect(words, images) {
     if (!(words instanceof Uint32Array) || words[0] !== 1) throw Error('Frame must begin with CLEAR');
     const f = new Float32Array(words.buffer, words.byteOffset, words.length);
     let faces = 0;
@@ -15,6 +15,11 @@ function inspect(words) {
             if (!Number.isFinite(f[i + q])) throw Error('Non-finite coordinate at ' + (i + q));
         }
         if (op === 2 && !(f[i + 3] > 0 && f[i + 4] > 0)) throw Error('Bad rect at ' + i);
+        if (op===4 || op===18) {
+            if (!(f[i+3]>0 && f[i+4]>0 && f[i+5]>=0)) throw Error('Bad round/image at '+i);
+            if (op===18 && images && !images.has(words[i+6])) throw Error('Missing image '+words[i+6]);
+            faces++;
+        }
         if (op === 15) {
             let sign = 0;
             for (let k = 0; k < 4; k++) {

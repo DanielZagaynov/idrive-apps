@@ -1,9 +1,9 @@
 # idrive-hello-apps
 
 A starter repository of apps for [mgu-store](https://github.com/robertnisipeanu/mgu-store),
-the app store for BMW iDrive 7 and iDrive 8 head units. It holds one app,
-**Hello** (`daniel_hello`): a tile in the car's apps, and a page with a status
-line, a **Press me** button that counts presses and **Reset**.
+the app store for BMW iDrive 7 and iDrive 8 head units. The sample app
+**Hello** (`daniel_hello`) includes a status line, a **Press me** button
+that counts presses and **Reset**.
 
 It is a *repo tree* source: the head unit downloads the repository and
 builds the app itself, linking it against BMW's SDK from a stock app already
@@ -19,9 +19,11 @@ Also in this repo:
   centre display through Screen Mirroring, over the car's Wi-Fi, only while
   parked. See [apps/daniel_airplay/README.md](apps/daniel_airplay/README.md).
 - **[Crosstown Inputs](apps/daniel_crosstown/README.md)** (iDrive 7) is an optional read-only monitor for checking which controller signals reach the head unit in standby.
-- **Lane Hop** (`daniel_lanehop`, iDrive 7): a lane-crossing arcade game drawn
-  through mgu-render, played with the iDrive controller or touch, only while
-  parked. See [apps/daniel_lanehop/README.md](apps/daniel_lanehop/README.md).
+- **[Cluster Themes](apps/daniel_themes/README.md)** (iDrive 7) includes 17
+  live gauge designs and a parked theme picker.
+- **[Games](apps/daniel_lanehop/README.md)** (iDrive 7) includes 12 offline
+  games for the controller and touchscreen while parked. Updating Lane Hop
+  installs the library under the same app ID, `daniel_lanehop`.
 
 ## Install it on the car
 

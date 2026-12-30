@@ -6,12 +6,13 @@
  *   - the HMI, built from this app's own uiDescription.json (ID7)
  *   - mgu-render: a socket speaking its wire format (HELLO, X_READY, READY,
  *     MODE, PLACE, SHOW, CLAIM, X_GRAB, FPS, FRAME, TICK, TOUCH, X_CCU,
- *     X_STATE), recording what the app sends
+ *     X_STATE, IMAGE, DROP_IMAGE), recording what the app sends
  *
  * and checks the rules: the game shows and takes the controller and touch
  * only while parked and on its page; moving closes it and gives them back;
- * input moves the hamster; frames use valid CLEAR, RECT and QUAD ops; the best score is
- * saved. It is NOT BMW's SDK or the real renderer.
+ * input opens every game, returns to the library and resumes a frozen run.
+ * Checks drawing ops, image lifetime, the Lane Hop controls and saved score.
+ * The SDK and renderer both use stand-ins here.
  *
  *   node tools/sim.js [--linked] [--startup]
  */
@@ -34,6 +35,7 @@ const RENDER = process.platform === 'win32' ? `\\\\.\\pipe\\daniel-lanehop-sim-$
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'lanehop-sim-'));
 process.env.MGU_RENDERD_SOCKET = RENDER;
 process.env.LANEHOP_DATA = DATA;
+delete process.env.LANEHOP_ASSETS;
 
 const problems = [];
 const log = [];
@@ -159,6 +161,8 @@ Module._load = function (request) {
 /* ---- mgu-render stand-in (wire format: u32 type, u32 len, payload padded to 4) ---- */
 const BOX = { x: 104, y: 88, w: 1692, h: 544 };
 const R = { hellos:0, shownNow: false, frames: 0, badOps: [], mode: null, place: null, hello: null, claims: null, grab: null, fps: null, sock: null };
+R.images = new Map();
+R.peak = R.uploads = 0;
 const msg = (type, payload) => {
     const len = payload ? payload.length : 0;
     const b = Buffer.alloc(8 + len + ((4 - (len & 3)) & 3));
@@ -172,10 +176,11 @@ function checkOps(p) {
     try {
         if (p.length%4) throw Error('Truncated frame');
         if (p.byteOffset%4) p = Buffer.from(p);
-        inspect(new Uint32Array(p.buffer, p.byteOffset, p.length/4));
+        inspect(new Uint32Array(p.buffer, p.byteOffset, p.length/4),R.images);
     } catch (err) { R.badOps.push(err.message); }
 }
 const renderServer = net.createServer((s) => {
+    R.images.clear();
     R.sock = s;
     let buf = Buffer.alloc(0);
     s.on('error', () => {});
@@ -215,6 +220,14 @@ const renderServer = net.createServer((s) => {
                 R.claims = [];
                 for (let i = 0; i < n; i++) R.claims.push({ x: p.readFloatLE(4 + i * 16), y: p.readFloatLE(8 + i * 16), w: p.readFloatLE(12 + i * 16), h: p.readFloatLE(16 + i * 16) });
             } else if (type === 0x4d520002) R.grab = p.readUInt32LE(0) === 1;
+            else if (type === 10) {
+                const id=p.readUInt32LE(0), bytes=4*p.readUInt32LE(4)*p.readUInt32LE(8);
+                if(p.length!==12+bytes || R.images.has(id))R.badOps.push('Invalid image '+id);
+                R.images.set(id,bytes);
+                R.peak=Math.max(R.peak,Array.from(R.images.values()).reduce((n,m)=>n+m,0));
+                R.uploads++;
+            }
+            else if (type === 11) R.images.delete(p.readUInt32LE(0));
             else if (type === 12) R.fps = p.readUInt32LE(0);
             else if (type === 7) {                    // FRAME
                 R.frames++;
@@ -247,7 +260,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const expect = (what, ok, detail) => { if (!ok) problems.push(`${what}${detail ? ': ' + detail : ''}`); else console.log(`  ok   ${what}`); };
 const press = (name) => byName[name].emit('action', { row: 0 });
 let app = null;
-const game = () => app.game;
+const game = () => app.arcade.current;
 const pos = () => `x=${game().player.x} y=${game().player.y} state=${game().state} paused=${game().paused}`;
 
 console.log(`${manifest.id} on ID7 (simulated)`);
@@ -257,8 +270,58 @@ function finish() {
         console.error(problems.map((p) => '  FAIL ' + p).join('\n'));
         process.exit(1);
     }
-    console.log('  all ok (' + R.frames + ' frames drawn)');
+    console.log('  all ok (' + R.frames + ' frames drawn, '+R.uploads+' uploads, '+(R.peak/1048576).toFixed(2)+' MiB peak textures)');
     process.exit(0);
+}
+
+async function libraryChecks() {
+    const dial=n=>{ccuKnob+=n;ccu({});};
+    const click=()=>{ccu({press:1});ccu({press:0});};
+    const tap=(x,y)=>{touch('down',x,y);touch('up',x,y);};
+    const a=app.arcade;
+    ccu({});
+    dial(-1);
+    await wait(120);
+    expect('dial wraps backwards to Power Grid',a.menu && a.def.id==='powergrid');
+    tap(360,66);
+    await wait(90);
+    expect('right poster wraps forwards',a.menu && a.index===0);
+    touch('down',300,60);touch('up',120,66);
+    await wait(105);
+    expect('swiping left selects High Rise',a.menu && a.def.id==='highrise');
+    tap(200,66);
+    await wait(120);
+    expect('touch opens instructions',!a.menu && game().state==='ready' && R.images.has(202));
+    click();
+    await wait(130);
+    tap(389,121);
+    await wait(125);
+    const tower=game(), frozen=tower.time;
+    expect('Games button returns to library',a.menu && tower.paused);
+    for(let i=2;i<12;i++){
+        dial(1);
+        await wait(90);
+        click();
+        await wait(105);
+        if(a.menu || a.index!==i || game().state!=='ready')throw Error('Selection failed at '+i);
+        click();
+        await wait(120);
+        expect('starts '+a.def.title,!a.menu && game().time>0 && game().state==='playing');
+        ccu({press:2});ccu({press:0});
+        await wait(65);
+        if(!a.menu || !game().paused)throw Error('Long press failed at '+i);
+    }
+    expect('old session stayed frozen',tower.time===frozen);
+    dial(2);click();
+    await wait(120);
+    expect('multi-step turn and press resumed tower',game()===tower && tower.time>frozen && !a.menu);
+    ccu({press:1});await wait(870);ccu({press:0});
+    expect('timed hold also returns to library',a.menu);
+    ccu({tilt:10});ccu({tilt:0});
+    await wait(95);
+    expect('tilt left selects Lane Hop',a.index===0);
+    click();await wait(115);
+    expect('valid images and drawing operations for 12 games',!R.badOps.length && R.peak<8*1048576,JSON.stringify(R.badOps));
 }
 
 async function startupChecks() {
@@ -285,7 +348,7 @@ async function startupChecks() {
     await pending;
     delete read.getValue;
     expect('late parked read cannot overrule a newer movement signal', !app.speed.parked());
-    for (const v of [65535, -1, null, NaN, '0', 3 * 64]) {
+    for (const v of [65535, -1, null, NaN, '0', 1, 64, 3 * 64]) {
         notify(v);
         if (app.speed.parked()) problems.push('parked on invalid speed or threshold ' + v);
     }
@@ -297,6 +360,9 @@ async function startupChecks() {
     expect('native controller kept by HMI, touch claimed', !R.grab && R.claims.length === 1);
     const dial = (pos, button) => frontCcu({frontRotaryEncoderOperation:pos,frontRotaryEncoderPushButton:button});
     dial(20,0); dial(20,1); press('lanehopLayerFocus'); dial(20,0);
+    expect('FrontCCU and native events picked one game', !app.arcade.menu && game().state==='ready');
+    await wait(200);
+    dial(20,1); press('lanehopLayerFocus'); dial(20,0);
     await wait(280);
     expect('native press and FrontCCU start exactly one hop', game().player.x === 1, pos());
     const y = game().player.y;
@@ -345,7 +411,7 @@ let at;
 new Promise((r) => renderServer.listen(RENDER, r))
     .then(() => {
         if (linked) global.laneHopStubs = stubs;
-        require(path.join(APP, linked ? 'sim-out/linked.js' : manifest.modules[0]));
+        require(path.join(APP, linked ? 'sim-out/installed/javascript/app.js' : manifest.modules[0]));
         app = appInstance;
         return wait(1200);
     })
@@ -364,7 +430,7 @@ new Promise((r) => renderServer.listen(RENDER, r))
         expect('connected to mgu-render as daniel_lanehop, embed mode', R.hello === 'daniel_lanehop' && R.mode === 'embed', JSON.stringify(R.mode));
         expect('placed over the box, scaled so the field fills its height', R.place && R.place.w === BOX.w && Math.abs(R.place.scale - BOX.h / 132) < 1e-3, JSON.stringify(R.place));
         expect('frame cap 30 fps', R.fps === 30);
-        expect('main page says Press "Play"', /Press "Play"/.test(shown.lanehopStatus || ''), shown.lanehopStatus);
+        expect('main page offers 12 offline games', /12 offline games/.test(shown.lanehopStatus || ''), shown.lanehopStatus);
         expect('nothing shown, no controller or touch held before Play', !R.shownNow && !R.grab && !(R.claims && R.claims.length));
         press('lanehopPlay');
         return wait(600);
@@ -374,6 +440,11 @@ new Promise((r) => renderServer.listen(RENDER, r))
         expect('game shown (SHOW 1), controller grabbed, touch claimed over the field', R.shownNow && R.grab === true && R.claims && R.claims.length === 1 && Math.abs(R.claims[0].h - 132) < 1e-3, JSON.stringify(R.claims));
         expect('frames keep coming (the TICK loop runs)', R.frames > 8, `${R.frames} frames`);
         expect('frames use valid CLEAR, RECT and QUAD ops', R.badOps.length === 0, JSON.stringify(R.badOps));
+        expect('library starts on Lane Hop with three distinct posters', app.arcade.menu && app.arcade.index===0 &&
+            R.images.has(1) && R.images.has(112) && R.images.has(102));
+        return libraryChecks();
+    })
+    .then(() => {
         expect('game waits on its title screen', game().state === 'ready');
         ccuSeq++;
         ccu({ press: 1 });                        // press: start and hop
@@ -500,7 +571,8 @@ new Promise((r) => renderServer.listen(RENDER, r))
     })
     .then(() => {
         expect('BACK: hidden, controller and touch given back', !R.shownNow && R.grab === false && R.claims.length === 0);
-        expect('main page shows the best score', new RegExp(`Best: ${game().best}`).test(shown.lanehopStatus || ''), shown.lanehopStatus);
+        expect('main page shows the best score', new RegExp(`Lane Hop best ${game().best}`).test(shown.lanehopStatus || ''), shown.lanehopStatus);
+        expect('all textures released', !R.images.size && !app.covers.imageById.size);
         expect('frames used valid CLEAR, RECT and QUAD ops throughout', R.badOps.length === 0, JSON.stringify(R.badOps));
         finish();
     })

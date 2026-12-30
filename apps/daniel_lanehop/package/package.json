@@ -1,13 +1,13 @@
 {
   "name": "daniel_lanehop",
-  "version": "0.3.0",
-  "description": "Lane Hop: a lane-crossing arcade game for the centre display, playable while parked. Needs mgu-render.",
+  "version": "0.5.0",
+  "description": "Games for iDrive 7. Browse 12 offline titles including Lane Hop while parked. Requires mgu-render.",
   "private": false,
   "main": "javascript/runner.js",
   "oapAppSettings": {
     "maxDiskUsage": 5242880,
     "cpuLimit": 20,
-    "memoryThresholdKB": 65536,
+    "memoryThresholdKB": 98304,
     "priority": "PRIO_MEDIUM",
     "visibility": "FOREGROUND",
     "latencyClass": "FOREGROUND",
@@ -23,7 +23,8 @@
     "npm-shrinkwrap.json",
     "permissions.json",
     "javascript",
-    "manifest.json"
+    "manifest.json",
+    "assets"
   ],
   "dependencies": {
     "oap-sdk": "24.10.2"

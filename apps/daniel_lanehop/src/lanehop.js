@@ -1,28 +1,27 @@
 'use strict';
 /**
- * Lane Hop: a lane-crossing arcade game for the centre display, playable only
- * while the car is parked.
+ * Games for the centre display. The app ID and entry UUID preserve an
+ * installed Lane Hop tile and its score. All twelve games run locally.
  *
  * Pages (tools/gen_rhmi.js):
- *   ST_Lanehop_Main   status (best score, why it can't start), "Play"
+ *   ST_Lanehop_Main   status, "Open library"
  *   ST_Lanehop_Embed  the game inside the page (mgu-render embed placement)
  *   ST_Lanehop_Layer  the host page when mgu-render can only draw on its layer
  *
- * The game (src/game.js) is drawn by src/draw.js as mgu-render draw ops, at the
- * renderer's frame rate while the game page is on screen.
+ * The library and active game are drawn by src/library.js at the renderer's
+ * frame rate. Switching games freezes each session until selected again.
  *
  * Input:
  *   - iDrive controller, held from the HMI while playing where mgu-render has the
- *     controller gate (info.controller): tilt any way hops that way (up the
- *     screen is forward), the knob hops left and right, press hops forward
- *     (and starts / restarts).
+ *     controller gate. Turn to browse, press to select and use a long press
+ *     or the Games button for the library.
  *   - Without the gate: FrontCCU over SOME/IP gives the knob and the east and
  *     south tilts (the HMI keeps north and west = BACK). A press may
  *     arrive through the page button, FrontCCU, or both.
- *   - Touch on the game: a tap hops forward, a swipe hops that way.
+ *   - Touch on the centre display: swipe or tap the neighbouring posters.
  *
  * Safety: the game page opens and stays open only while Vehicle2's speed says
- * the car stands still (speed.js: < 3 km/h, read in the last 3 s). Once it
+ * the car stands still (speed.js: zero km/h, read in the last 3 s). Once it
  * moves, the game pauses, the controller goes back to the HMI and the app
  * returns to its main page.
  *
@@ -35,7 +34,8 @@ const logging = require('oap-sdk/src/logging/logging');
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const Speed = require('./speed.js').Speed;
 const render = require('./mgu_render_client.js');
-const Game = require('./game.js').Game;
+const { Arcade, catalog } = require('./library.js');
+const { Covers } = require('./covers.js');
 const draw = require('./draw.js');
 
 const logger = logging.getSDKLogger();
@@ -81,28 +81,29 @@ const msNow = () => { const t = process.hrtime(); return t[0] * 1e3 + t[1] / 1e6
 /** What the main page says. */
 function statusText(best, parked, renderer, fresh) {
     if (renderer === 'missing') {
-        return 'Lane Hop needs mgu-render (the renderer).\nInstall or update it in the Store, then restart the head unit.';
+        return 'Games needs mgu-render (the renderer).\nInstall or update it in the Store, then restart the head unit.';
     }
     if (renderer === 'waiting') return 'Connecting to mgu-render…';
-    if (fresh === false) return 'Waiting for vehicle speed.\nLane Hop is available when parked.';
-    if (!parked) return 'Lane Hop is available when parked.';
-    const record = best > 0 ? 'Best: ' + best + '. ' : '';
-    return record + 'Press "Play".\nPress or tap to hop forward, turn the knob to move sideways, tilt or swipe to hop any way.';
+    if (fresh === false) return 'Waiting for vehicle speed.\nGames are available when parked.';
+    if (!parked) return 'Games are available when parked.';
+    const record = best > 0 ? '    Lane Hop best ' + best : '';
+    return catalog.length + ' offline games' + record + '\nTurn to browse. Press to select. Hold the knob or tap Games to return.';
 }
 
-function readBest() {
+function readRecords() {
     try {
-        const v = JSON.parse(fs.readFileSync(BEST_FILE, 'utf8')).best;
-        return typeof v === 'number' && v >= 0 ? Math.floor(v) : 0;
+        return JSON.parse(fs.readFileSync(BEST_FILE, 'utf8'));
     } catch (e) {
-        return 0;
+        return {};
     }
 }
 
-function writeBest(best) {
+function writeRecords(data) {
     try { fs.mkdirSync(DATA_DIR); } catch (e) { /* there already */ }
     try {
-        fs.writeFileSync(BEST_FILE, JSON.stringify({ best }));
+        fs.writeFileSync(BEST_FILE + '.tmp', JSON.stringify(data));
+        fs.renameSync(BEST_FILE + '.tmp', BEST_FILE);
+        return true;
     } catch (e) {
         logger.warn(`best score not saved: ${e.message}`);
     }
@@ -135,9 +136,9 @@ class LaneHop extends OnlineApp {
         this._fccu = null;               // the last FrontCCU sample
         this._width = 0;                 // the box width in logical px
 
-        this.game = new Game();
-        this.game.best = readBest();
-        this._savedBest = this.game.best;
+        this.arcade = new Arcade(readRecords());
+        this._nextSave = 0;
+        this._saveFailedUntil = 0;
         this.ops = new draw.Ops();
         this.speed = new Speed(logger, Date.now, () => this._update());
         this.gpu = null;
@@ -158,7 +159,7 @@ class LaneHop extends OnlineApp {
     }
 
     _setup() {
-        logger.info(`lanehop starting, best ${this.game.best}`);
+        logger.info('Games starting with ' + catalog.length + ' titles');
         const rhmi = this.rhmiApplication;
         if (!rhmi) return this.initialized();
         Object.keys(S).forEach((key) => {
@@ -282,6 +283,7 @@ class LaneHop extends OnlineApp {
             return;
         }
         this._pageVisible[key] = visible;
+        if (!visible && key === this._mode && this._shown) this.arcade.home();
         clearTimeout(this._hideTimer);
         if (visible) {
             this._setVisible(true);
@@ -302,6 +304,7 @@ class LaneHop extends OnlineApp {
         // Layer is the base mode. Asking for embed before X_READY confirms
         // support fails on units that have not loaded the page template.
         const gpu = this.gpu = new render.RenderClient('daniel_lanehop', logger, { mode: 'layer' });
+        this.covers = gpu.kit = new Covers(gpu,logger);
         this._waitSince = msNow();
         gpu.on('ready', (screen, info) => {
             if (this._stopping) return;
@@ -325,6 +328,7 @@ class LaneHop extends OnlineApp {
             if (covered === this._covered) return;
             this._covered = covered;
             this._touch = this._ccu = null;
+            clearTimeout(this._longTimer);
             this._lastStep = 0;
             this._update();
         });
@@ -367,9 +371,9 @@ class LaneHop extends OnlineApp {
         logger.warn('Game display unavailable: ' + why);
         this._closeGame();
         if (this._renderer === 'ready' && this._mode === 'embed' && this._place('layer')) {
-            this._notice = 'The game display did not open. Press Play to try the alternate display.';
+            this._notice = 'Display unavailable. Press Open library to try the alternate display.';
         } else if (this._renderer === 'ready' && this._mode === 'layer') {
-            this._notice = 'The game display did not respond. Press Play to retry.';
+            this._notice = 'The game display did not respond. Press Open library to retry.';
         } else {
             this._renderer = 'missing';
             this._notice = '';
@@ -384,17 +388,21 @@ class LaneHop extends OnlineApp {
         const now = msNow();
         const dt = this._lastStep ? (now - this._lastStep) / 1000 : 0;
         this._lastStep = now;
-        const lost = this.game.update(dt);
-        if (lost) {
-            logger.info(`game over (${lost}) at ${this.game.score}, best ${this.game.best}`);
-            if (this.game.best > this._savedBest) {
-                this._savedBest = this.game.best;
-                writeBest(this.game.best);
-            }
-        }
-        draw.frame(this.ops, this.game, this._width);
+        this.arcade.update(dt);
+        this._save(!this.arcade.menu && this.arcade.current.state === 'over');
+        this.covers.focus(this.arcade);
+        this.arcade.draw(this.ops, this._width, this.covers);
         this._lastFrame = now;
-        this.gpu.frameWords(this.ops.words());
+        this.gpu.frame(this.ops);
+    }
+
+    _save(force) {
+        if (!this.arcade.dirty) return;
+        const now=msNow();
+        if (now<this._saveFailedUntil || (!force && now<this._nextSave)) return;
+        this._nextSave = now + 5000;
+        if (writeRecords(this.arcade.snapshot())) this.arcade.dirty = false;
+        else this._saveFailedUntil=now+5000;
     }
 
     /* ---- the gate: what is shown, re-evaluated on every change and four times a second ---- */
@@ -424,7 +432,7 @@ class LaneHop extends OnlineApp {
                 this.gpu.show(true);
             }
         } else if (this._shown) this._hideGame();
-        this.game.pause(!this._shown || this._covered);
+        this.arcade.pause(!this._shown || this._covered);
         this._render();
     }
 
@@ -448,7 +456,7 @@ class LaneHop extends OnlineApp {
             this._closeGame();
             if (key === 'embed' && this._place('layer')) this._openGame();
             else {
-                this._notice = 'Game page could not open. Press Play to retry.';
+                this._notice = 'Game page could not open. Press Open library to retry.';
                 this._render(true);
             }
         };
@@ -465,11 +473,14 @@ class LaneHop extends OnlineApp {
         this._shown = false;
         this._paintDeadline = this._lastStep = 0;
         this._touch = this._ccu = null;
-        this.game.pause(true);
+        clearTimeout(this._longTimer);
+        this.arcade.pause(true);
+        this._save(true);
         if (this.gpu) {
             this.gpu.grab(false);
             this.gpu.claim([]);
             this.gpu.show(false);
+            this.covers.release();
         }
     }
 
@@ -491,21 +502,33 @@ class LaneHop extends OnlineApp {
 
     /* ---- input ---- */
 
-    _act(dir) {
+    _act(dir,source,steps) {
         if (!this._shown || this._covered || !this.speed.parked()) return;
-        if (dir === 'press') this.game.press();
-        else this.game.move(dir);
+        this.arcade.input(dir,source,steps);
+        if (dir === 'menu') this._save(true);
+    }
+
+    _hold(pressed,previous,long) {
+        if (!pressed) { clearTimeout(this._longTimer); return; }
+        if (long) {
+            clearTimeout(this._longTimer);
+            if (!this.arcade.menu) this._act('menu');
+        } else if (!previous && !this.arcade.menu) {
+            clearTimeout(this._longTimer);
+            this._longTimer = setTimeout(() => this._act('menu'), 740);
+        }
     }
 
     _onTouch(phase, x, y) {
+        if (!this._shown || this._covered || !this.speed.parked()) { this._touch = null; return; }
         if (phase === 'down') {
             this._touch = { x, y };
         } else if (phase === 'up' && this._touch) {
             const dx = x - this._touch.x, dy = y - this._touch.y;
             this._touch = null;
-            if (Math.abs(dx) < TAP_PX && Math.abs(dy) < TAP_PX) this._act('press');
-            else if (Math.abs(dx) > Math.abs(dy)) this._act(dx > 0 ? 'right' : 'left');
-            else this._act(dy < 0 ? 'forward' : 'back');
+            if (Math.abs(dx) < TAP_PX && Math.abs(dy) < TAP_PX) this.arcade.tap(x,y,this._width);
+            else this.arcade.swipe(dx,dy);
+            if (this.arcade.menu) this._save(true);
         } else if (phase === 'cancel') {
             this._touch = null;
         }
@@ -518,6 +541,9 @@ class LaneHop extends OnlineApp {
         const last = this._ccu;
         const tilt = tiltOf(e.tilt, last ? last.dir : null);
         this._ccu = { knob: e.knob, pressed, dir: tilt };
+        const long = e.press === 2 || e.press === 'DREHGEBER_LANG_GEDRUECKT';
+        this._hold(pressed,last && last.pressed,long);
+        if (long) return;
         if (!last) {
             // the first event since the grab: no knob to compare yet, but a press or tilt in it counts
             if (pressed) this._act('press');
@@ -525,7 +551,7 @@ class LaneHop extends OnlineApp {
             return;
         }
         const steps = dialSteps(last.knob, e.knob);
-        if (steps) this._act(steps > 0 ? 'right' : 'left');
+        if (steps) this._act(steps > 0 ? 'right' : 'left','dial',Math.abs(steps));
         if (pressed && !last.pressed) this._act('press');
         if (tilt && tilt !== last.dir) this._act(tilt);
     }
@@ -552,9 +578,13 @@ class LaneHop extends OnlineApp {
             tilt
         };
         if (!last || (this._controller && this.gpu && this.gpu.grabbing)) return;    // X_CCU has it
+        if (!this._shown || this._covered || !this.speed.parked()) return;
+        const long = push === 2 || push === 'DREHGEBER_LANG_GEDRUECKT';
+        this._hold(this._fccu.press,last.press,long);
+        if (long) return;
         if (!last.press && this._fccu.press) this._hmiPress();
         const steps = dialSteps(last.knob, this._fccu.knob);
-        if (steps) this._act(steps > 0 ? 'right' : 'left');
+        if (steps) this._act(steps > 0 ? 'right' : 'left','dial',Math.abs(steps));
         // the HMI takes north (its menu) and west (BACK) itself: east hops right, south hops back
         if ((tilt === 'right' || tilt === 'back') && tilt !== last.tilt) this._act(tilt);
     }
@@ -571,7 +601,7 @@ class LaneHop extends OnlineApp {
     _render(force) {
         if (!this._main || this._stopping) return;
         const parked = this.speed.parked();
-        const text = (parked && this._notice) || statusText(this.game.best, parked, this._renderer, this.speed.fresh());
+        const text = (parked && this._notice) || statusText(this.arcade.records.lanehop, parked, this._renderer, this.speed.fresh());
         if (!force && text === this._lastText) return;
         this._lastText = text;
         this._write(C.status, text);
@@ -644,7 +674,9 @@ class LaneHop extends OnlineApp {
         clearInterval(this._gate);
         clearInterval(this._kick);
         this.speed.stop();
-        if (this.game.best > this._savedBest) writeBest(this.game.best);
+        clearTimeout(this._longTimer);
+        this._save(true);
+        if (this.covers) this.covers.release();
         if (this.gpu) { this.gpu.grab(false); this.gpu.claim([]); this.gpu.show(false); this.gpu.close(); }
         this._stopping = Promise.resolve()
             .then(() => this.destroyBundles().catch((err) => logger.info(`destroyBundles: ${err && err.message}`)))

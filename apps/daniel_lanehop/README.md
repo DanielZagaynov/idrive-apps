@@ -1,128 +1,132 @@
-# Lane Hop (iDrive 7)
+# Games for iDrive 7
 
-A lane-crossing arcade game for the centre display, **playable only while the car is parked**.
-Hop a little hamster up the screen across grass, roads, rivers and railway lines, as far as you can.
+Browse and play 12 offline games on the centre display while parked.
+**Games 0.5.0** is an update to **Lane Hop**. It uses the same Store ID
+`daniel_lanehop` and entry point, and reads your existing Lane Hop best score.
 
-![Lane Hop on a 1692 × 544 embed box (tools/preview.js)](preview.png)
+![Games library showing Lane Hop between Power Grid and High Rise](preview.png)
 
-The hamster carries a letter through four landscapes. The route changes every 18 lanes,
-from green pasture to autumn woods, snow and blossom. The camera follows from above
-and behind. Hop toward the top of the screen to advance. Short fences and pale marks
-on the river show where the playable area ends.
+## Install and play
 
-The six car designs include BMW-inspired sport sedans, a classic coupe and a touring wagon,
-plus a German-style fastback and hot hatch. European cab-over trucks carry parcels, milk
-and timber. All the models are drawn in code. Their shadows, the log wakes and the
-flashing railway lights follow the live game.
+1. With the car safely parked, refresh the repository in MGU Store. Choose
+   **Games** and select **Update** if you have Lane Hop, or **Install** for
+   a new installation. Keep the existing install to preserve its data.
+2. Open **Games** from the BMW apps list and select **Open library**.
+   Turn the iDrive knob or tilt left and right to browse. Press to select
+   the middle card. Press again to start. The list wraps in both directions.
+3. Hold the knob for about a second or tap **Games** in the lower right to
+   return to the library. Select a paused game to resume it. A short press
+   can act on the game immediately, so use the on-screen button to leave
+   without making another move.
 
-Lanes come in groups, usually with grass to rest on between them:
+The last selection and best scores are saved on the head unit. Paused rounds
+live in memory while the app runs. After a round ends, press to play again.
+The library has no online services, sign-in, music streaming or downloaded art.
 
-| Lane | What happens |
-|---|---|
-| Grass | Safe. Trees and rocks block single cells. |
-| Road | One to four lanes of cars and trucks driving left or right. Get hit and it's over. |
-| River | Logs float left or right, with neighbouring lanes flowing opposite ways. Stand on a log or you sink. Ride one out of the play area and you're swept away. |
-| Rail | A light flashes, then a fast train comes through. |
+## Games and controls
 
-Your score is how many lanes you get. The best score is saved on the car.
+| Game | How to play |
+| --- | --- |
+| Lane Hop | Press to hop forward. Turn to move sideways or tilt to hop in any direction. Ride logs and watch the rail signals. |
+| High Rise | Press to place a floor. Only the part that overlaps the roof stays in the tower. |
+| Sky Post | Press to climb. Guide the mail plane between beacons and through gold rings. |
+| Night Shift | Turn to change lanes, collect cyan rings and press to boost past traffic. |
+| Deep Catch | Turn to steer the boat. Press to drop or lift the hook. Avoid jellyfish. |
+| Pocket Putt | Turn to aim. Press once to charge and again to putt. Play six holes. |
+| Signal Lock | Press when the pointer enters the bright arc. Aim for its white centre. |
+| Orchard | Turn to steer the snake or tilt in a direction. Eat apples and press to step faster. |
+| Moon Drop | Turn to tilt and press for thrust. Land upright on the pad with both speeds green. |
+| Tidal Break | Turn to move the paddle. Press to serve or rebound the ball upward. |
+| Pairs | Turn to choose a card and press to flip it. Match all nine pairs in each deck. |
+| Power Grid | Turn to choose a tile and press to rotate it. Connect the entire circuit. |
 
-## Controls
+On the centre touchscreen, swipe or tap a side card to browse and tap the
+middle card to select. Inside games, taps act like presses and swipes give
+directions. Pairs and Power Grid also accept taps directly on cards and tiles.
 
-| | iDrive controller | Touch |
-|---|---|---|
-| Hop forward (up) | Press, or tilt up | Tap, or swipe up |
-| Hop left / right | Turn the knob, or tilt left / right | Swipe left / right |
-| Hop back (down) | Tilt down | Swipe down |
-| Start / play again | Press | Tap |
+The app uses turn, push and tilt events from the centre console controller.
+It does not read handwriting or finger gestures on top of the knob.
+With the renderer's controller gate, the app can receive all four tilts.
+Without the gate, the BMW interface can keep up and left for its own controls.
+The dial and push button are enough to play every game.
 
-With mgu-render's controller gate installed, the game holds the whole controller while
-you play. Without it, the HMI keeps tilt up (its menu) and tilt left (BACK): press to hop
-forward, and the knob, tilt right and tilt down still work.
+## Display and vehicle status
 
-## Install or update
+- **Connecting to mgu-render** means the graphics service is starting. If
+  that message stays on screen, check the renderer in MGU Store. When
+  installing the renderer for the first time, follow its restart instructions.
+- **Waiting for vehicle speed** means the app has no valid recent speed
+  reading. Games requires a zero reading less than three seconds old.
+  Movement, a stale reading or an invalid value pauses play, closes the
+  game page and releases the controls. The app checks speed only. It cannot
+  tell whether Park is selected. Use it only while safely parked.
+- If the embedded display does not open, the app can try the renderer's
+  separate layer. Follow the message on the native page to retry. Missing
+  cover art falls back to text and does not prevent selection.
 
-While parked, refresh the repository in MGU Store. Open **Lane Hop** and select
-**Install** or **Update**. Version 0.3.0 adds the angled camera and new scenery and traffic.
-It keeps your high score and the Store startup fixes from 0.2.1.
+## Build and test
 
-The first screen is a native iDrive page. When it says **Press "Play"**, select
-**Play**, then press the knob or tap the game to hop. If the screen renderer
-has just been installed, restart the head unit from the Store settings to
-enable in-page drawing. Lane Hop can also use the renderer's separate layer.
-
-- **Connecting to mgu-render** means the menu has opened and the graphics service
-  is still starting. If it stays unavailable, check that **mgu-render** is
-  installed and current in the Store.
-- **Waiting for vehicle speed** means no recent valid reading has arrived.
-  The game stays closed until the parked check passes.
-- If the game display fails to appear, the app releases the controls and
-  returns to the menu. Select **Play** again if offered an alternate display.
-
-## Parked check
-
-Vehicle2 speed comes from both notifications and one-second reads. The
-existing threshold is below 3 km/h with a reading under 3 seconds old.
-An invalid value, an expired signal or a value at or above the threshold
-pauses play and closes the game page. A slow reply cannot override a newer
-notification. Use the game only when parked. **Play** resumes the same game
-after a pause.
-
-## Layout
-
-```
-mgu-app.json                id, version, modules, the oap-sdk names they use
-src/lanehop.js              the app: pages, parked gate, renderer, controller, touch, best score
-src/game.js                 the rules (no car APIs): lanes, moves, collisions, score
-src/view.js                 the camera, projection, local coordinates and CLEAR, RECT and QUAD draw operations
-src/models.js               cars, trucks, trains, signals, trees, houses, logs and the courier
-src/draw.js                 terrain, object placement, weather, title screen, score and result
-src/speed.js                parked check using Vehicle2 readings and notifications
-src/mgu_render_client.js    the renderer's client from mgu-store (package/LICENSE.mgu-renderd)
-package/                    the staged package (manifest/permissions copied from the Store app)
-tools/gen_rhmi.js           the page table: ST_Lanehop_Main, _Embed, _Layer
-tools/make_icon.js          draws the tile icon
-tools/check.js              offline checks before you push
-tools/test_game.js          the rules: passable worlds, safe start, lane groups, collisions, fairness
-tools/test_draw.js          replays a 68-lane run with and without drawing, tests display widths and every ending
-tools/inspect_frame.js      checks the encoded drawing commands and convex faces
-tools/sim.js                tests startup and play against a simulated HMI, speed service and renderer
-tools/link_sim.js           uses the Store linker with simulated SDK modules
-tools/preview.js            draws frames to PNG (sim-out/) the way mgu-render would
-tools/build.js              packs it with mgu-store's own linker
-```
-
-## Build and verify
-
-Run these from `apps/daniel_lanehop`. The last four commands use a local
-checkout of mgu-store. Run the simulator with Node 8 for head unit compatibility.
+From this directory, use Node 8.17 for the runtime checks.
 
 ```sh
 node tools/check.js
 node tools/test_game.js
 node tools/test_draw.js
-node tools/preview.js
-node tools/build.js --mgu-store ../../../mgu-store-ref
-node tools/link_sim.js ../../../mgu-store-ref
-node tools/sim.js --linked
-node tools/sim.js --linked --startup
+node tools/test_runs.js
+node tools/test_library.js
+node tools/test_endurance.js
 ```
 
-The renderer draws solid faces without loading external textures or a browser.
-The desktop preview simulates the screen projection, colour blending and edge coverage
-of the native drawing commands. Use `node tools/preview.js --readme` to update the image above.
+The art is already in `package/assets/library`. Use a current desktop Node
+for the Store build and linker and point them at a local checkout of
+[mgu-store](https://github.com/robertnisipeanu/mgu-store). Run the resulting
+simulation on Node 8.17.
 
-The Store linker resolves exact app filenames including `.js`. The simulator
-can run the linked code using the Store's synthetic donor and test doubles.
-The files under `sim-out/` are for desktop testing only. The Store links
-the installed package with the car's own SDK.
+```sh
+node tools/build.js --mgu-store ../../../mgu-store-ref
+node tools/link_sim.js ../../../mgu-store-ref
+node tools/sim.js --linked --startup
+node tools/sim.js --linked --library
+```
 
-The startup test checks page setup before enabling the tile, the visibility
-report, a late renderer, a missing speed getter, fallback to layer mode,
-a missing first frame, renderer reconnection and controller release. The game
-simulation also covers the regular embedded page, inputs, parking check and
-best score. Neither simulation verifies the physical head unit.
+The linker test uses a synthetic SDK. It checks the contents of the archive
+and stages its images alongside the linked JavaScript. The simulator checks
+the native page, controller and touch events, startup and reconnection,
+speed changes, lost signals, resource cleanup and score storage. It cannot
+verify a physical head unit. Only the Store should link and install the
+app with the car's SDK. Never install anything from `sim-out/`.
 
-For releases, update the version in `mgu-app.json`, `package/package.json`,
-`package/npm-shrinkwrap.json` and `package/rhmiData/application.json`. The
-native page table is in `tools/gen_rhmi.js`, which the build runs automatically.
-The app's logging ID is `LHOP`.
+### Offline desktop simulator
+
+Use a current desktop Node for the optional desktop tools.
+
+```sh
+npm ci --prefix tools
+node tools/build_library.js
+node tools/library_preview.js --readme
+node tools/desktop.js
+```
+
+Open `sim-out/Games.html` in a browser. Use the arrow keys, mouse wheel,
+Enter or Space, and Escape to return. The single HTML file contains all 12
+games and their artwork. Its scores are separate from the vehicle.
+`sim-out/games.png` shows a frame from each game.
+
+### Source layout
+
+- `src/lanehop.js` manages the native pages, vehicle speed gate and controller.
+  `src/library.js` manages selection, pausing and best scores.
+- `src/catalog.js` lists the games. Each has a stable text ID for saved data.
+  Lane Hop uses `game.js`, `draw.js`, `models.js` and `view.js`.
+  The hamster and its four landscapes, BMW-inspired cars, European cab-over
+  trucks, river traffic and trains are drawn in code.
+- The other games use `round.js`, `art.js`, `driving.js`, `sky.js`,
+  `shore.js`, `sports.js` and `puzzles.js`. They draw live native frames.
+  Only the library cards, heading and instructions use pre-rendered images.
+- `src/covers.js` decodes art asynchronously and releases renderer textures
+  on exit. `src/mgu_render_client.js` is adapted from mgu-store.
+  Its license is in [package/LICENSE.mgu-renderd](package/LICENSE.mgu-renderd).
+- Release versions must match in `mgu-app.json`, `package/package.json`,
+  `package/npm-shrinkwrap.json` and `package/rhmiData/application.json`.
+  The build runs `tools/gen_rhmi.js` to update the native pages.
+  The app keeps the logging ID `LHOP`.

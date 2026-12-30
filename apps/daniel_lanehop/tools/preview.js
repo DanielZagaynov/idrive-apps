@@ -2,10 +2,10 @@
 /**
  * Draws Lane Hop frames on the desktop, the way mgu-render would, into PNGs:
  * it runs src/game.js, builds each frame with src/draw.js and paints its
- * CLEAR / RECT / QUAD ops (alpha blended) at the car's embed box size.
+ * native drawing ops (alpha blended) at the car's embed box size.
  *
  *   node tools/preview.js            sim-out/lanehop-{ready,play,over}.png
- *   node tools/preview.js --readme   also preview.png (the README picture)
+ *   node tools/library_preview.js --readme   update the Games README image
  *
  * The box defaults to 1692 x 544 (an iDrive 7 embed box as tools/sim.js
  * reports it); set BOX=WxH to try another.
@@ -22,7 +22,7 @@ const OUT = path.join(APP, 'sim-out');
 const box = (process.env.BOX || '1692x544').split('x').map(Number);
 
 /* ---- a tiny rasteriser for the three ops draw.js uses ---- */
-function paint(words, scale, W, H) {
+function paint(words, scale, W, H, images) {
     const img = Buffer.alloc(W * H * 4);
     const f = new Float32Array(words.buffer, words.byteOffset, words.length);
     let i = 0;
@@ -87,6 +87,23 @@ function paint(words, scale, W, H) {
             const x = f[i + 1] * scale, y = f[i + 2] * scale, w = f[i + 3] * scale, h = f[i + 4] * scale;
             fill(x, y, x + w, y + h, words[i + 5]);
             i += 6;
+        } else if(op===4 || op===18) {
+            const x=f[i+1]*scale,y=f[i+2]*scale,w=f[i+3]*scale,h=f[i+4]*scale,r=f[i+5]*scale;
+            const im=op===18?images.get(words[i+6]):null;
+            const packed=words[i+6],col=[packed>>>24,packed>>>16&255,packed>>>8&255,packed&255];
+            for(let py=Math.max(0,Math.floor(y));py<Math.min(H,Math.ceil(y+h));py++) {
+                const yy=py+0.5-y,dy=Math.max(0,Math.abs(yy-h/2)-h/2+r);
+                for(let px=Math.max(0,Math.floor(x));px<Math.min(W,Math.ceil(x+w));px++){
+                    const xx=px+0.5-x,dx=Math.max(0,Math.abs(xx-w/2)-w/2+r);
+                    if(xx<0 || xx>=w || yy<0 || yy>=h) continue;
+                    const v=r>0?Math.min(1,Math.max(0,r+0.5-Math.sqrt(dx*dx+dy*dy))):1;
+                    const k=im?(Math.floor(yy/h*im.h)*im.w+Math.floor(xx/w*im.w))*4:0;
+                    const data=im?im.data:col,a=v*data[k+3]/255,off=4*(py*W+px);
+                    for(let b=0;b<3;b++) img[off+b]=Math.round(a*data[k+b]+(1-a)*img[off+b]);
+                    img[off+3]=255;
+                }
+            }
+            i+=7;
         } else if (op === draw.OP_QUAD) { face(i+1,words[i+9]); i+=10; }
         else throw new Error(`preview: op ${op} at word ${i} is not one draw.js should send`);
     }
@@ -152,6 +169,8 @@ function shot(g, name) {
     return file;
 }
 
+module.exports = { paint, png, autoplay };
+if (require.main === module) {
 fs.mkdirSync(OUT, { recursive: true });
 shot(Object.assign(new Game(20261123), { best: 37 }), 'lanehop-ready');
 // the playing shot: the first world in which the autoplayer is still going after 10 s
@@ -163,12 +182,9 @@ for (let seed = 20261123; seed < 20261123 + 200; seed++) {
     autoplay(g, 30 * 10);
     if (g.state === 'playing' && g.score >= 8 && g.player.hop >= 1) break;
 }
-const play = shot(g, 'lanehop-play');
+shot(g, 'lanehop-play');
 let n = 0;
 while (g.state !== 'over' && n++ < 2000) { g.move(['forward', 'left', 'right'][n % 3]); g.update(1 / 30); }
 for (let i = 0; i < 30; i++) g.update(1 / 30);
 shot(g, 'lanehop-over');
-if (process.argv.indexOf('--readme') >= 0) {
-    fs.copyFileSync(play, path.join(APP, 'preview.png'));
-    console.log('wrote preview.png');
 }

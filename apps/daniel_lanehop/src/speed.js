@@ -4,7 +4,7 @@
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 
 const VEHICLE = 'de.bmw.infotainment.vehicle.Vehicle2';
-const PARKED_KMH = 3;
+const PARKED_KMH = 0;
 const FRESH_MS = 3000;
 const POLL_MS = 1000;
 
@@ -81,7 +81,7 @@ class Speed {
         return age >= 0 && age < FRESH_MS;
     }
 
-    parked() { return this.fresh() && this.reading.kmh < PARKED_KMH; }
+    parked() { return this.fresh() && this.reading.kmh === PARKED_KMH; }
 
     kmh() { return this.fresh() ? this.reading.kmh : null; }
 

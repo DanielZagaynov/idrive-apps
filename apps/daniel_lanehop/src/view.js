@@ -34,6 +34,7 @@ const shade = (c, k) => mix(c, sideTint, k);
 class Ops {
     constructor() {
         this.n = 0;
+        this.images = new Set();
         this._grow(32768);
     }
     _grow(words) {
@@ -44,8 +45,28 @@ class Ops {
     }
     reset(w) {
         this.n = 0;
+        this.images.clear();
         this.w = w;
         return this;
+    }
+    // Native rounded rectangles and pictures have the same geometry payload.
+    tile(op, x, y, w, h, radius, value) {
+        if (w <= 0 || h <= 0 || x > this.w || x + w < 0 || y > FIELD_H || y + h < 0) return;
+        const n = this.n;
+        if (n + 7 > this.f.length) this._grow(this.f.length * 2);
+        this.u[n] = op;
+        this.f[n+1] = x;
+        this.f[n+2] = y;
+        this.f[n+3] = w;
+        this.f[n+4] = h;
+        this.f[n+5] = Math.min(radius, w/2, h/2);
+        this.u[n+6] = value;
+        this.n += 7;
+    }
+    round(x,y,w,h,r,c,a) { this.tile(4,x,y,w,h,r,ink(c,a)); }
+    image(img,x,y,w,h,r) {
+        this.tile(18,x,y,w,h,r||0,img.imageId);
+        this.images.add(img.imageId);
     }
     clear(c) {
         this.u[this.n++] = CLEAR;

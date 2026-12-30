@@ -31,7 +31,24 @@ const donor = path.join(out, 'synthetic.js');
 fs.writeFileSync(donor, fixture.slice(0, start) + '({' + modules.join(',') + '},{},[1]);\n');
 const tgz = path.join(out, 'simulation-only.tgz');
 const stats = linker.build(root, tgz, { donors: [donor] });
-const bundle = linker.untar(fs.readFileSync(tgz)).find((f) => f.name === 'javascript/app.js');
+const files = linker.untar(fs.readFileSync(tgz));
+const bundle = files.find((f) => f.name === 'javascript/app.js');
 assert(bundle && bundle.data.length > 0);
-fs.writeFileSync(path.join(out, 'linked.js'), bundle.data);
-console.log('Linked ' + stats.moduleCount + ' modules for simulation with the Store linker.');
+// Stage exactly the packaged JS and cover art with their on-unit relative
+// paths. No environment variable may point at a working-tree asset instead.
+const stage = path.join(out, 'installed');
+fs.mkdirSync(path.join(stage, 'javascript'), { recursive: true });
+fs.writeFileSync(path.join(stage, 'javascript', 'app.js'), bundle.data);
+const art = path.join(stage, 'assets', 'library');
+fs.mkdirSync(art, { recursive: true });
+const covers = files.filter(f => /^assets\/library\/\d+\.bin$/.test(f.name));
+const expected = fs.readdirSync(path.join(root, 'package', 'assets', 'library')).sort();
+assert.deepStrictEqual(covers.map(f => path.basename(f.name)).sort(), expected);
+for (const file of covers) {
+    assert(file.data.equals(fs.readFileSync(path.join(root, 'package', file.name))));
+    fs.writeFileSync(path.join(art, path.basename(file.name)), file.data);
+}
+const bytes = files.reduce((n, f) => n + f.data.length, 0);
+assert(bytes < require('../package/package.json').oapAppSettings.maxDiskUsage);
+console.log('Linked ' + stats.moduleCount + ' modules and ' + covers.length +
+    ' images, ' + bytes + ' bytes using the Store test SDK.');

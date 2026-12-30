@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Games · iDrive 7 simulator</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#ffce56;--line:#344051;--muted:#92a4ba}
+body{margin:0;min-height:100svh;display:grid;place-items:center;color:#f0f5fa;font:16px/1.35 "Segoe UI",Arial,sans-serif;background:radial-gradient(ellipse at 50% 4%,#182332 0%,#080d15 58%,#05080d 100%)}
+main{width:min(95vw,1630px);padding:18px 0 24px}
+header,footer,.keys,.badge,.buttons{display:flex;align-items:center;gap:14px}
+header,footer{justify-content:space-between;padding:0 8px}
+header{margin-bottom:16px}
+header strong{font-size:17px;letter-spacing:.2px}
+header span,footer,small,.keys{color:var(--muted);font-size:14px}
+.badge{gap:9px}
+.led{display:inline-block;width:7px;height:7px;border-radius:100%;background:#65dec1;box-shadow:0 0 9px #61f8dd77}
+#screen{display:block;width:100%;height:auto;aspect-ratio:1692/544;border-radius:14px;background:#091222;touch-action:none;cursor:pointer}
+.frame{position:relative;border:1px solid #434e5c;background:#010409;padding:9px;border-radius:23px;box-shadow:0 17px 48px #0009,0 0 0 1px #020610}
+.frame:fullscreen{width:100vw;height:100vh;display:grid;place-items:center;background:black}
+.frame:fullscreen #screen{width:min(100vw,311vh);max-height:100vh}
+#pause{position:absolute;inset:0;background:#07111ee8;color:white;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;border-radius:20px}
+#pause[hidden]{display:none}
+#pause strong{font-size:26px}
+.controls{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:26px;align-items:center;padding:26px 8px 22px;min-height:152px}
+.buttons{justify-content:center;gap:12px;flex-wrap:wrap}
+h1{color:var(--accent);margin:0 0 4px;font-size:clamp(21px,2vw,31px);line-height:1.15;letter-spacing:-.5px}
+p{max-width:445px;margin:6px 0 0;color:#b3c1d2;font-size:15px}
+button{color:inherit;font:600 15px "Segoe UI",Arial,sans-serif;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;background:#141d2b;border:1px solid var(--line);border-radius:12px;padding:12px 16px;transition:background .08s,transform .08s;touch-action:manipulation}
+button:hover{background:#223249;border-color:#687c92}
+button:active,button.on{background:#344560;transform:scale(.95)}
+button:focus-visible,canvas:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button:disabled{opacity:.43;cursor:default}
+.dial{display:grid;place-items:center;grid-template-columns:52px 105px 52px;position:relative;gap:15px}
+.turn{border-radius:50%;font-size:28px;line-height:1;padding:0;width:52px;height:52px;display:grid;place-items:center;background:#121a26}
+#press{box-shadow:inset 0 2px 3px #fff3,0 4px 14px #000;padding:0;width:101px;height:101px;display:grid;place-items:center;border:0;border-radius:50%;background:repeating-conic-gradient(from 2deg,#788596 0 1deg,#414d5d 2deg 3deg,#253044 4deg 5deg);position:relative}
+#press span{display:grid;place-items:center;width:89%;height:89%;border:1px solid #94a5ba;border-radius:50%;background:linear-gradient(150deg,#2b384b,#101722);box-shadow:inset 0 -5px 12px #0008;font-size:15px;color:#f4f9ff}
+#press span::before{content:"";width:21px;height:3px;border-radius:3px;position:absolute;top:15px;background:var(--accent);box-shadow:0 0 9px var(--accent)}
+.keys{gap:6px;flex-wrap:wrap}
+kbd{border:1px solid #3c4b5c;border-radius:6px;box-shadow:0 2px 0 #182331;background:#111925;color:#c6d5e9;font:600 13px/1.4 "Segoe UI",Arial,sans-serif;padding:3px 8px;min-width:28px;text-align:center}
+.keys span{margin-right:12px}
+footer{padding-top:18px;border-top:1px solid #212d3c;gap:16px;flex-wrap:wrap}
+#full{padding:6px 11px;background:transparent;font-size:13px;color:#ccdaed}
+@media(max-width:920px){.controls{gap:13px}.buttons{gap:7px}.buttons button{font-size:14px;padding:11px}.badge small{display:none}footer>small{display:none}}
+@media(max-width:700px){
+main{width:98vw;padding:10px 0}.frame{padding:4px;border-radius:12px}#screen{border-radius:9px}
+header{margin-bottom:10px;gap:4px}header strong{font-size:15px}.badge{gap:6px}
+.controls{padding:18px 12px;grid-template-columns:1fr auto;gap:16px}
+#copy{grid-column:1/-1}p{font-size:14px}
+.dial{grid-template-columns:40px 78px 40px;gap:8px}
+.turn{width:40px;height:40px}#press{width:78px;height:78px}#press span{font-size:13px}
+footer{display:none}.buttons{justify-content:flex-end}
+}
+@media(max-height:470px) and (orientation:landscape){
+main{width:min(96vw,226vh);padding:3px 0}header,footer,#copy{display:none}
+.controls{grid-template-columns:auto auto;min-height:0;padding:6px 4px;gap:5px;justify-content:space-between}
+.dial{grid-template-columns:44px 80px 44px;gap:5px}#press{width:72px;height:45px;border-radius:14px}
+#press span{border-radius:10px;font-size:13px}#press span::before{display:none}.turn{height:42px;width:42px}.frame{padding:4px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="badge"><strong>iDrive 7 simulator</strong><small>Center display</small></div>
+<div class="badge"><i class="led"></i><span>Offline</span><button id="full">Full screen</button></div>
+</header>
+<section class="frame" aria-label="Simulated center display">
+<canvas id="screen" width="1692" height="544" tabindex="0" aria-label="Games. Use left or right to choose a game, then press Enter."></canvas>
+<div hidden id="pause"><strong>Paused</strong><button id="resume">Resume</button></div>
+</section>
+<div class="controls">
+<div id="copy" aria-live="polite"><h1 id="title">Games</h1><p id="hint">Turn the dial to choose a game.</p></div>
+<div class="dial">
+<button id="left" class="turn" aria-label="Turn dial left">‹</button>
+<button id="press" aria-label="Press dial"><span>Press</span></button>
+<button id="right" class="turn" aria-label="Turn dial right">›</button>
+</div>
+<div class="buttons"><button id="home">Library</button><button id="stop">Pause</button><button id="again">Restart</button></div>
+</div>
+<footer><div class="keys"><kbd>←</kbd><kbd>→</kbd><span>Turn</span><kbd>↑</kbd><kbd>↓</kbd><span>Tilt</span><kbd>Space</kbd><span>Press</span><kbd>Esc</kbd><span>Library</span><kbd>P</kbd><span>Pause</span></div>
+<small>Mouse wheel, touch and swipes also work</small></footer>
+</main>
+<script>
+(function(){
+'use strict';
+const files={/* MODULES */},loaded={};
+function require(id){
+    if(loaded[id])return loaded[id].exports;
+    if(!files[id])throw Error(id);
+    const m=loaded[id]={exports:{}};
+    files[id](m,require);
+    return m.exports;
+}
+const {Arcade,catalog}=require('./library.js'),{Ops}=require('./draw.js');
+const by=id=>document.getElementById(id);
+const canvas=by('screen'),ctx=canvas.getContext('2d',{alpha:false});
+const scale=canvas.height/132,w=canvas.width/scale;
+const bank={imageById:new Map()},sources=/* PICTURES */;
+const preload=Object.entries(sources).map(([id,src])=>new Promise(resolve=>{
+    const img=new Image();
+    img.onload=()=>{bank.imageById.set(+id,{imageId:+id,source:img});resolve();};
+    img.onerror=resolve;
+    img.src=src;
+}));
+const store='id7-desktop-games-v1';
+let data={};
+try{data=JSON.parse(localStorage.getItem(store)||'{}');}catch(e){}
+const arcade=new Arcade(data),ops=new Ops();
+let last=0, prev='', tickSum=0, need=true, savedAt=-1, down=null;
+const colors=new Map();
+function color(n){
+    if(!colors.has(n)){
+        if(colors.size>4000)colors.clear();
+        colors.set(n,'#'+n.toString(16).padStart(8,'0'));
+    }
+    return colors.get(n);
+}
+function paint(words){
+    const f=new Float32Array(words.buffer,words.byteOffset,words.length);
+    ctx.setTransform(scale,0,0,scale,0,0);
+    for(let i=0;i<words.length;){
+        const op=words[i],x=f[i+1],y=f[i+2],dx=f[i+3],dy=f[i+4];
+        if(op===1){
+            ctx.fillStyle=color(words[i+1]);ctx.fillRect(0,0,w,132);i+=2;
+        }else if(op===2){
+            ctx.fillStyle=color(words[i+5]);ctx.fillRect(x,y,dx,dy);i+=6;
+        }else if(op===4 || op===18){
+            ctx.beginPath();ctx.roundRect(x,y,dx,dy,f[i+5]);
+            if(op===4){ctx.fillStyle=color(words[i+6]);ctx.fill();}
+            else{
+                const img=bank.imageById.get(words[i+6]).source;
+                ctx.save();ctx.clip();ctx.drawImage(img,x,y,dx,dy);ctx.restore();
+            }
+            i+=7;
+        }else if(op===15){
+            ctx.fillStyle=color(words[i+9]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(dx,dy);
+            ctx.lineTo(f[i+5],f[i+6]);ctx.lineTo(f[i+7],f[i+8]);ctx.closePath();ctx.fill();i+=10;
+        }else throw Error('Unknown operation '+op);
+    }
+}
+function save(){
+    if(!arcade.dirty)return;
+    try{localStorage.setItem(store,JSON.stringify(arcade.snapshot()));}catch(e){}
+    arcade.dirty=false;
+    savedAt=performance.now();
+}
+function refresh(){
+    const d=arcade.def,m=arcade.menu,s=m?'library':arcade.current.state;
+    const identity=d.id+'-'+s+'-'+arcade.paused;
+    if(prev===identity)return;
+    prev=identity;
+    need=true;
+    canvas.dataset.game=d.id;canvas.dataset.view=s;
+    by('title').textContent=d.title;
+    const hint=m?(arcade.resumable(arcade.index)?'Press to resume. Turn to browse the other games.':'Turn to browse all '+catalog.length+' games. Press to open '+d.title+'.'):
+        s==='over'?'Press to try again or return to the library.':d.hint;
+    by('hint').textContent=hint;
+    canvas.setAttribute('aria-label',d.title+'. '+hint);
+    document.documentElement.style.setProperty('--accent','#'+d.accent.toString(16).padStart(6,'0'));
+    by('home').disabled=by('stop').disabled=by('again').disabled=m;
+    by('pause').hidden=!arcade.paused;
+    by('stop').textContent=arcade.paused?'Resume':'Pause';
+    if(m || s==='over')save();
+}
+function loop(now){
+    if(last)tickSum+=Math.min(0.125,(now-last)/1000);
+    last=now;
+    if(!arcade.paused && (tickSum>=1/60-0.001 || need)){
+        arcade.update(tickSum);tickSum=0;
+        refresh();
+        if(need || !arcade.menu || arcade.age<0.3)paint(arcade.draw(ops,w,bank).words());
+        need=false;
+    }
+    if(savedAt<0||now-savedAt>2000)save();
+    requestAnimationFrame(loop);
+}
+function pause(v){
+    if(arcade.menu)return;
+    arcade.pause(v);tickSum=0;last=0;down=null;
+    save();refresh();
+}
+function home(){pause(false);arcade.home();save();refresh();}
+function fire(cmd,src){
+    if(cmd==='menu')return home();
+    if(arcade.paused){if(cmd==='press')pause(false);return;}
+    arcade.input(cmd,src||'dial');refresh();
+    const b=by(cmd);
+    if(b){b.classList.add('on');setTimeout(()=>b.classList.remove('on'),90);}
+}
+for(const id of ['left','right','press'])by(id).addEventListener('click',()=>fire(id));
+by('home').onclick=home;
+by('stop').onclick=()=>pause(!arcade.paused);
+by('resume').onclick=()=>pause(false);
+by('again').onclick=()=>{
+    if(arcade.menu)return;
+    pause(false);save();arcade.current.reset();arcade.current.best=arcade.records[arcade.def.id];refresh();
+};
+by('full').onclick=()=>{
+    if(document.fullscreenElement)document.exitFullscreen();
+    else document.querySelector('.frame').requestFullscreen().catch(()=>{});
+};
+addEventListener('keydown',e=>{
+    if(e.altKey||e.metaKey||e.ctrlKey)return;
+    const key={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'forward',ArrowDown:'back',
+        KeyA:'left',KeyD:'right',KeyW:'forward',KeyS:'back',Space:'press',Enter:'press',
+        Escape:'menu',KeyG:'menu',KeyP:'pause'}[e.code];
+    if(!key)return;
+    if(key==='press' && e.target.tagName==='BUTTON' && e.target.matches(':focus-visible'))return;
+    e.preventDefault();
+    if(e.repeat && ['press','pause','menu'].includes(key))return;
+    if(key==='pause')pause(!arcade.paused);
+    else fire(key,e.code==='KeyA'||e.code==='KeyD'?'dial':'tilt');
+});
+let wheelTime=-100;
+addEventListener('wheel',e=>{
+    e.preventDefault();
+    const now=performance.now(),delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;
+    if(now-wheelTime<55||!delta)return;
+    wheelTime=now;fire(delta>0?'right':'left');
+},{passive:false});
+const point=e=>{
+    const r=canvas.getBoundingClientRect();
+    return {x:(e.clientX-r.left)*w/r.width,y:(e.clientY-r.top)*132/r.height,id:e.pointerId};
+};
+canvas.onpointerdown=e=>{
+    if(arcade.paused || !e.isPrimary || e.button!==0)return;
+    down=point(e);canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointerup=e=>{
+    if(!down||down.id!==e.pointerId)return;
+    const v=point(e),dx=v.x-down.x,dy=v.y-down.y;down=null;
+    if(Math.max(Math.abs(dx),Math.abs(dy))<8)arcade.tap(v.x,v.y,w);
+    else arcade.swipe(dx,dy);
+    refresh();
+};
+canvas.onpointercancel=()=>{down=null;};
+addEventListener('blur',()=>pause(true));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause(true);});
+addEventListener('pagehide',save);
+Promise.all(preload).then(()=>{refresh();requestAnimationFrame(loop);});
+})();
+</script>
+</body>
+</html>

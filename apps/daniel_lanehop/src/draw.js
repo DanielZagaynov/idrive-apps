@@ -400,7 +400,7 @@ function overlay(o, g, w, msg) {
     }
 }
 
-function frame(o, g, w, msg) {
+function frame(o, g, w, msg, sceneOnly) {
     o.reset(w);
     o.clear(0x448a72);
     const v = new V.View(o, g, w);
@@ -430,8 +430,10 @@ function frame(o, g, w, msg) {
     v.origin(py, px, 0);
     M.hamster(v, g, from + (to - from) * k, k < 0.5 ? from : to);
     weather(v, g);
-    hud(o, g, w);
-    overlay(o, g, w, msg);
+    if (!sceneOnly) {
+        hud(o, g, w);
+        overlay(o, g, w, msg);
+    }
     return o;
 }
 
