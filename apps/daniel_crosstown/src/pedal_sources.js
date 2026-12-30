@@ -42,7 +42,8 @@ function access(field) {
     return notify || field.notifier ? 'notify only' : 'no read listed';
 }
 class PedalSources {
-    constructor(fields) {
+    constructor(fields, accessOnly = false) {
+        this.accessOnly = accessOnly;
         this.sources = Object.create(null);
         this.labels = new Map();
         this.pass = 0;
@@ -61,6 +62,7 @@ class PedalSources {
             return 'interfaces';
         }
         if (this.pass === 2) {
+            if (this.accessOnly) return null;
             this.targets = new Set(names.map((k) => s[k].record).filter(Boolean));
             return this.targets.size ? 'datatypes' : null;
         }

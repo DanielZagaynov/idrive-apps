@@ -39,7 +39,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_CROSSTOWN_READ_ONLY_USE_IN_PARK_WITH_ENGINE_OFF",
+                "value": "SID_CROSSTOWN_CROSSTOWN_INPUTS_0_2_0_POLLING_OFF",
                 "type": "StringId"
               }
             }
@@ -61,7 +61,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_CROSSTOWN_WAITING_FOR_VEHICLE_DATA",
+                "value": "SID_CROSSTOWN_USE_PARK_AND_SET_PARKING_BRAKE",
                 "type": "StringId"
               }
             }
@@ -83,7 +83,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_CROSSTOWN_WHEEL_ANGLE_WAITING",
+                "value": "SID_CROSSTOWN_KEEP_ENGINE_AND_DRIVE_READY_OFF",
                 "type": "StringId"
               }
             }
@@ -105,7 +105,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_CROSSTOWN_ACCELERATOR_WAITING",
+                "value": "SID_CROSSTOWN_LEAVE_PEDALS_UNTOUCHED",
                 "type": "StringId"
               }
             }
@@ -237,7 +237,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_CROSSTOWN_PEDAL_READINGS",
+                "value": "SID_CROSSTOWN_QUICK_PEDAL_CHECK",
                 "type": "StringId"
               }
             }
@@ -259,7 +259,7 @@
           "rows": [
             {
               "Text": {
-                "value": "SID_CROSSTOWN_CHECK_PEDAL_SOURCES",
+                "value": "SID_CROSSTOWN_START_DIAGNOSTICS_30_S",
                 "type": "StringId"
               }
             }

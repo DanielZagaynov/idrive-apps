@@ -37,12 +37,12 @@ const TITLE = 'Crosstown Inputs';      // the tile's and the main page's title (
 
 const STATES = [
     state(1, 'ST_Crosstown_Main', 10, TITLE, null, [
-        label(20, 'crosstownStatus', 'Read only - use in Park with engine off'),
-        label(21, 'crosstownState', 'Waiting for vehicle data'),
-        label(22, 'crosstownWheel', 'Wheel angle: waiting'),
-        label(23, 'crosstownGas', 'Accelerator: waiting'),
-        button(29, 'crosstownReadings', 'Pedal readings'),
-        button(30, 'crosstownSources', 'Check pedal sources'),
+        label(20, 'crosstownStatus', 'Crosstown Inputs 0.2.0 / polling off'),
+        label(21, 'crosstownState', 'Use Park and set parking brake'),
+        label(22, 'crosstownWheel', 'Keep engine and drive-ready off'),
+        label(23, 'crosstownGas', 'Leave pedals untouched'),
+        button(29, 'crosstownReadings', 'Quick pedal check'),
+        button(30, 'crosstownSources', 'Start diagnostics (30 s)'),
         button(28, 'crosstownPedals', 'Find pedal signals'),
         button(27, 'crosstownInputs', 'Wheel and pedals'),
         button(26, 'crosstownTorque', 'Check steering torque'),

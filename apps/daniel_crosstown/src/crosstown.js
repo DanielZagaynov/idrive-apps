@@ -4,6 +4,7 @@ const logging = require('oap-sdk/src/logging/logging');
 const sdk = require('oap-sdk/src/someip/someipBuilders');
 const { Monitor, Observer, fields } = require('./monitor.js');
 const { PedalSources } = require('./pedal_sources.js');
+const { QuickCheck, MANUAL_MS } = require('./quick.js');
 
 const pedals = require('./pedals.js');
 const logger = logging.getSDKLogger();
@@ -32,6 +33,9 @@ class Crosstown extends OnlineApp {
         super();
         this._monitor = new Monitor();
         this._observer = new Observer(sdk, this._monitor);
+        this._quick = new QuickCheck(this._observer);
+        this._mode = 'idle';
+        this._wanted = {};
         this._components = {};
         this._actionById = {};
         this._lastPress = {};
@@ -57,11 +61,7 @@ class Crosstown extends OnlineApp {
             if (this._stopping) return;
             this._stopping = true;
             clearTimeout(this._hideTimer);
-            clearInterval(this._tick);
-            this._torque = null;
-            this._inputs = null;
-            this._endPedals();
-            this._observer.close();
+            this._stopSession();
             Promise.resolve()
                 .then(() => this.destroyBundles())
                 .catch(() => {})
@@ -318,18 +318,10 @@ class Crosstown extends OnlineApp {
     _setVisible(visible) {
         if (this._stopping || this._visible === visible) return;
         this._visible = visible;
-        if (visible) {
-            this._observer.open();
-            this._tick = setInterval(() => this._render(false), 500);
-        } else {
-            clearInterval(this._tick);
-            this._torque = null;
-            this._inputs = null;
-            this._endPedals();
-            this._observer.close();
-            this._detail = false;
-            this._signals = null;
+        if (!visible) {
+            this._stopSession();
             this._sent = {};
+            this._wanted = {};
         }
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
@@ -376,12 +368,67 @@ class Crosstown extends OnlineApp {
         this._lastPress[name] = now;
         logger.info(`pressed ${name}`);
         try {
+            if (this._mode !== 'manual') {
+                if (
+                    this._mode === 'quick' ||
+                    name === C.reset ||
+                    (this._mode === 'result' && name === C.readings)
+                ) {
+                    this._stopSession();
+                    return this._render(false);
+                }
+                if (name === C.readings) return this._startQuick();
+                this._startManual();
+                if (name === C.sources) return;
+            }
             handler();
         } catch (err) {
+            this._stopSession();
+            this._render(false);
             logger.warn(`${name} failed: ${err && err.message}`);
         }
     }
 
+    _stopSession() {
+        clearInterval(this._tick);
+        clearTimeout(this._sessionLimit);
+        this._tick = this._sessionLimit = null;
+        this._quick.stop();
+        this._endPedals();
+        this._observer.close();
+        this._mode = 'idle';
+        this._result = this._torque = this._detail = this._signals = this._inputs = null;
+        this._wanted = {};
+    }
+    _startManual() {
+        this._stopSession();
+        this._mode = 'manual';
+        this._sessionLimit = setTimeout(() => {
+            this._stopSession();
+            this._render(false);
+        }, MANUAL_MS);
+        this._observer.open();
+        this._tick = setInterval(() => this._render(false), 500);
+        this._render(false);
+    }
+    _startQuick() {
+        this._stopSession();
+        this._mode = 'quick';
+        this._render(false);
+        this._quick.start((rows) => {
+            if (!this._visible || this._stopping || this._mode !== 'quick') return;
+            // Only the four frozen strings survive. No repeated reads.
+            this._mode = 'result';
+            this._result = rows;
+            const dismiss = () => {
+                this._stopSession();
+                this._render(false);
+            };
+            this._observer.onConflict = dismiss;
+            this._sessionLimit = setTimeout(dismiss, 30000);
+            this._render(false);
+        });
+    }
     _endPedals() {
         this._observer.cancelSnapshot();
         this._sourceSnapshot = false;
@@ -393,6 +440,34 @@ class Crosstown extends OnlineApp {
     }
     _render(force) {
         if (!this._visible || this._stopping) return;
+        if (this._mode !== 'manual') {
+            const checking = this._mode === 'quick';
+            const summary =
+                this._result ||
+                (checking
+                    ? [
+                          'Quick pedal check',
+                          'Waiting for parked readings',
+                          'Leave pedals untouched',
+                          'Stops within 7 seconds'
+                      ]
+                    : [
+                          'Crosstown Inputs 0.2.0 / polling off',
+                          'Use Park and set parking brake',
+                          'Keep engine and drive-ready off',
+                          'Leave pedals untouched'
+                      ]);
+            const rows = summary.concat([
+                'Signal snapshot',
+                'Clear result',
+                'Check steering torque',
+                'Wheel and pedals',
+                'Find pedal signals',
+                checking ? 'Cancel check' : this._result ? 'Clear result - polling off' : 'Quick pedal check',
+                checking ? 'Cancel check' : 'Start diagnostics (30 s)'
+            ]);
+            return this._writeRows(rows, force);
+        }
         if (this._readings && (!this._readings.length || !this._monitor.canInspectPedals())) {
             this._observer.cancelSnapshot();
             this._readings = [
@@ -432,7 +507,7 @@ class Crosstown extends OnlineApp {
         );
         if (rows[3] === 'No game or cluster output') {
             // A changing process ID distinguishes a relaunch from a hidden screen.
-            rows[3] = 'Inputs 0.1.8  |  Session ' + process.pid;
+            rows[3] = 'Inputs 0.2.0  |  Session ' + process.pid;
         }
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
@@ -461,6 +536,9 @@ class Crosstown extends OnlineApp {
                 : 'Pedal readings',
             this._sourceCheck ? (this._pedalCancel ? 'Cancel search' : 'Back to overview') : 'Check pedal sources'
         );
+        this._writeRows(rows, force);
+    }
+    _writeRows(rows, force) {
         [
             C.status,
             C.state,
@@ -476,6 +554,7 @@ class Crosstown extends OnlineApp {
         ].forEach((id, i) => {
             const comp = this._components[id],
                 line = rows[i];
+            this._wanted[id] = line;
             if (force) delete this._sent[id];
             if (!comp || this._pending[id] || this._sent[id] === line) return;
             this._pending[id] = true;
@@ -490,6 +569,7 @@ class Crosstown extends OnlineApp {
                 })
                 .then(() => {
                     delete this._pending[id];
+                    if (this._visible && !this._stopping && this._wanted[id] !== line) this._render(false);
                 });
         });
     }

@@ -250,7 +250,7 @@ function scan(results, done, open) {
             file.pause();
             delay = setTimeout(() => {
                 if (!stopped && !complete) file.resume();
-            }, 6);
+            }, results.accessOnly ? 1 : 6);
         });
         file.on('end', finish);
     }

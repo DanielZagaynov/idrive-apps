@@ -26,6 +26,8 @@ const fields = {
     },
     'de.bmw.infotainment.vehicle.A4A': { statusA4AFDRControl: ['brakeA4A', 'statusBrakingDriver', 'snapshot'] }
 };
+const parked = { speed: 0, engine: 'off', stage: 'P', selection: 'P', state: 'standby', parkBrake: 'set', rpm: 0 };
+const required = Object.keys(parked);
 const enums = {
     stage: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' },
     selection: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'N', 2: 'R', 3: 'P' },
@@ -81,6 +83,7 @@ class Monitor {
     reset() {
         this.controls.reset();
         this.pedals.reset();
+        this.hadConflict = false;
         this.passive = null;
         this.names = Object.create(null);
         this.samples = Object.create(null);
@@ -124,6 +127,9 @@ class Monitor {
     put(key, raw) {
         const t = this.now(),
             v = decode(key, raw);
+        // Retain even a very short conflict for the one-shot check. Manual
+        // diagnostics continue to evaluate the latest fresh sample.
+        if (required.includes(key) && v !== null && parked[key] !== v) this.hadConflict = true;
         const s = this.samples[key] || (this.samples[key] = { count: 0, peak: 0, first: 0, used: 0 });
         if (v === null) {
             s.rejected = (s.rejected || 0) + 1;
@@ -164,20 +170,14 @@ class Monitor {
         return s && age >= 0 && age < 2500 ? s.v : null;
     }
     // For a frozen diagnostic only. Never use this as a gameplay gate.
-    canInspectPedals() {
-        const compatible = (key, expected) => {
+    conflict() {
+        return required.some((key) => {
             const s = this.samples[key];
-            return !s || s.v === null || s.v === expected;
-        };
-        return (
-            this.value('speed') === 0 &&
-            this.value('engine') === 'off' &&
-            compatible('stage', 'P') &&
-            compatible('selection', 'P') &&
-            compatible('state', 'standby') &&
-            compatible('rpm', 0) &&
-            compatible('parkBrake', 'set')
-        );
+            return s && s.v !== null && s.v !== parked[key];
+        });
+    }
+    canInspectPedals() {
+        return this.value('speed') === 0 && this.value('engine') === 'off' && !this.conflict();
     }
     // This is a static receipt summary, never a driving or game permission.
     inputSnapshot() {
@@ -290,22 +290,29 @@ class Observer {
         this.readers = [];
         this.snapshotFields = Object.create(null);
         this.inFlight = Object.create(null);
+        this.started = new Set();
     }
-    open() {
+    open(short = false) {
         if (this.active) return;
+        this.onConflict = null;
+        this.short = short;
         this.active = true;
-        if (!this.started) {
-            this.started = true;
-            Object.keys(fields).forEach((name) => this.connect(name));
-        }
+        Object.keys(fields).forEach((name) => {
+            if (this.started.has(name) || (short && (name === wheel || name === 'de.bmw.chassis.SteeringAngle')))
+                return;
+            this.started.add(name);
+            this.connect(name);
+        });
         this.poll();
-        this.timer = setInterval(() => this.poll(), 1000);
+        this.timer = setInterval(() => this.poll(true), 1000);
     }
     close() {
+        this.onConflict = null;
         this.active = false;
         this.cancelSnapshot();
         this.generation++;
         clearInterval(this.timer);
+        this.timer = null;
         this.monitor.reset();
     }
     connect(name) {
@@ -324,7 +331,11 @@ class Observer {
                 return p.init();
             })
             .then(() => proxy.waitUntilAvailable())
-            .then(() =>
+            .then(() => {
+                if (!this.active) {
+                    this.started.delete(name);
+                    return;
+                }
                 Object.keys(fields[name]).forEach((f) => {
                     const a = proxy[f],
                         spec = fields[name][f];
@@ -333,9 +344,20 @@ class Observer {
                     let revision = 0,
                         busy = false;
                     const accept = (v) => {
-                        if (!this.active) return;
-                        revision++;
                         const key = spec[0];
+                        if (!this.active) {
+                            if (this.onConflict && required.includes(key)) {
+                                const value = decode(key, v && typeof v === 'object' ? v[spec[1]] : null);
+                                if (
+                                    (value !== null && value !== parked[key]) ||
+                                    (value === null && (key === 'speed' || key === 'engine'))
+                                )
+                                    this.onConflict();
+                            }
+                            return;
+                        }
+                        if (this.short && (name === wheel || key === 'angle' || key === 'alternate')) return;
+                        revision++;
                         const driverBrake = key === 'brakeDsc' || key === 'brakeA4A';
                         try {
                             if (driverBrake || key === 'gas') this.monitor.pedals.accept(key, v);
@@ -373,9 +395,15 @@ class Observer {
                             before = revision,
                             at = Date.now();
                         Promise.resolve()
-                            .then(() => a.getValue())
+                            .then(() => (this.active && gen === this.generation ? a.getValue() : undefined))
                             .then((v) => {
-                                if (gen === this.generation && before === revision && Date.now() - at < 1000)
+                                const elapsed = Date.now() - at;
+                                if (
+                                    gen === this.generation &&
+                                    before === revision &&
+                                    elapsed >= 0 &&
+                                    elapsed < 1000
+                                )
                                     accept(v);
                             })
                             .catch(() => {})
@@ -383,10 +411,10 @@ class Observer {
                                 busy = false;
                             });
                     };
-                    this.readers.push(read);
+                    this.readers.push({ key: spec[0], read });
                     read();
-                })
-            )
+                });
+            })
             .catch(() => mark('unavailable'));
     }
     cancelSnapshot() {
@@ -437,8 +465,11 @@ class Observer {
                 .then(settle, () => settle({ error: 'failed' }));
         }
     }
-    poll() {
-        this.readers.forEach((read) => read());
+    poll(repeat = false) {
+        this.readers.forEach((entry) => {
+            if (repeat && this.short && entry.key !== 'speed' && entry.key !== 'engine') return;
+            entry.read();
+        });
     }
 }
 module.exports = { Monitor, Observer, fields, decode };

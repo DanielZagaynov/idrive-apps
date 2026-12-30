@@ -68,6 +68,11 @@ class PedalReadings {
         if (key === 'brakeA4A') return { value: show(read(record, 'statusBrakingDriver')) };
         return { error: 'unavailable' };
     }
+    gasLine(monitor) {
+        const gas = monitor.samples.gas;
+        if (!gas) return monitor.connections.gas || 'waiting';
+        return (gas.v === null ? 'invalid ' + gas.reason : gas.v + ' raw') + age(gas, this.now());
+    }
     pages(monitor, replies = {}) {
         const now = this.now();
         const link = (key) => monitor.connections[key] || 'waiting';
@@ -87,9 +92,7 @@ class PedalReadings {
         };
         const gas = monitor.samples.gas;
         const extra = (k) => (this.gas ? show(this.gas[k]) : '-');
-        const angle = !gas
-            ? link('gas')
-            : (gas.v === null ? 'invalid ' + gas.reason : gas.v + ' raw') + age(gas, now);
+        const angle = this.gasLine(monitor);
         const range =
             gas && gas.count
                 ? gas.low + ' to ' + gas.high + ' / ' + gas.count + ' in range'

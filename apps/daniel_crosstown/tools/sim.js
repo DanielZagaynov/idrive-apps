@@ -202,6 +202,12 @@ async function run() {
     assert.strictEqual(availability, 'ENABLED');
     await rhmi.openEntryState(appDescription.application.entryPoints[0].uuid);
     await settle();
+    assert.strictEqual(Object.keys(sinks).length, 0);
+    assert(!instance._observer.active);
+    expect('crosstownReadings', 'Text', 'Quick pedal check');
+    expect('crosstownSources', 'Text', 'Start diagnostics (30 s)');
+    press('crosstownSources', true);
+    await settle();
     assert.strictEqual(Object.keys(sinks).length, 15);
     sinks.stage('P');
     sinks.state('WOHNEN');
@@ -456,7 +462,73 @@ async function run() {
     assert.strictEqual(instance._monitor.pedals.gas, null);
     openState.emit('visible', { visible: true });
     await settle();
+    assert(!instance._observer.active);
+    expect('crosstownReadings', 'Text', 'Quick pedal check');
+    const originalTimer = global.setTimeout;
+    let expire;
+    global.setTimeout = (cb, ms, ...args) => {
+        if (ms === 30000) expire = cb;
+        return originalTimer(cb, ms, ...args);
+    };
+    try {
+        press('crosstownSources');
+    } finally {
+        global.setTimeout = originalTimer;
+    }
+    await settle();
+    assert.strictEqual(instance._mode, 'manual');
     assert(instance._observer.active);
+    expire();
+    await settle();
+    assert.strictEqual(instance._mode, 'idle');
+    assert(!instance._observer.active && !instance._tick && !instance._observer.timer);
+    pedals.scan = (data, cb) => {
+        assert(data.accessOnly);
+        data.sources.gas.access = 'notify only';
+        const task = setImmediate(() => cb(null, data));
+        return () => clearImmediate(task);
+    };
+    press('crosstownReadings', true);
+    await settle();
+    assert.strictEqual(instance._mode, 'quick');
+    expect('crosstownReadings', 'Text', 'Cancel check');
+    sinks.state(5);
+    sinks.selection(3);
+    sinks.parkBrake('NICHT_CODIERT');
+    sinks.rpm(65535);
+    sinks.brakeDsc(8);
+    sinks.brakeDsc(9);
+    sinks.brakeDsc(8);
+    for (let i = 0; i < 60 && instance._mode === 'quick'; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(instance._mode, 'result');
+    assert(!instance._observer.timer && !instance._observer.active);
+    expect('crosstownStatus', 'Text', 'Gas: notify only / no packets');
+    expect('crosstownState', 'Text', 'DSC: 8 > 9 > 8 / 2 changes / 3 msgs');
+    expect('crosstownWheel', 'Text', 'A4A read: 0 / no msgs');
+    expect('crosstownGas', 'Text', 'Gear P / standby / RPM ? / park brake ?');
+    expect('crosstownReadings', 'Text', 'Clear result - polling off');
+    page('Quick pedal check (simulated)');
+    sinks.brakeDsc(7);
+    await settle();
+    assert(!instance._monitor.pedals.brakeDsc);
+    sinks.engine(2);
+    await settle();
+    assert.strictEqual(instance._mode, 'idle');
+    assert(!instance._result && !instance._observer.active);
+    press('crosstownReadings');
+    await settle();
+    assert(instance._observer.active);
+    press('crosstownReadings');
+    await settle();
+    assert(!instance._observer.active && !instance._quick.run);
+    press('crosstownReadings');
+    await settle();
+    instance.emit('changeVisibility', { visible: false });
+    await settle();
+    assert(!instance._observer.active && !instance._quick.run);
+    openState.emit('visible', { visible: true });
+    await settle();
+    assert(!instance._observer.active && !instance._tick);
     const comp = byName.crosstownGas,
         original = comp.setValue;
     let calls = 0,

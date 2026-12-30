@@ -1,12 +1,26 @@
-# Crosstown Inputs 0.1.8
+# Crosstown Inputs 0.2.0
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
 
-## Pedal readings
+## Quick pedal check
+
+Opening the app does not start vehicle polling. Use the tester only when the car is already parked with the parking brake applied, drive-ready and engine off. Skip the check if there is a battery warning. Do not keep the head unit awake for testing.
+
+Select **Quick pedal check** once and leave the pedals alone. The first screen combines the accelerator access mode and last reading, recent DSC brake codes, a single A4A read and any A4A notifications, and the observed vehicle state. One photo captures all four rows. The result is a frozen snapshot. A question mark means unknown.
+
+The quick check has a seven-second limit. It skips steering and wheel-button setup, looks for the declared read options in a single pass through local definitions, and makes at most one A4A snapshot request. It refreshes speed and engine status while waiting. The accelerator and DSC brake remain notification-only in this app. Neither a missing message nor an unlabeled code establishes whether a pedal is pressed.
+
+When the result appears, the app stops polling and clears its sample buffers. It keeps the four displayed strings for 30 seconds or until dismissed. Leaving the app, a conflicting vehicle-state notification, or **Clear result** removes the snapshot. The SDK can still deliver passive notifications. These limits apply only to this app and do not control the head unit's power state.
+
+## Optional diagnostics
+
+**Start diagnostics (30 s)** opens the earlier detailed screens for a single, time-limited session. The session stops automatically even if a page is left open. Closing the app stops it sooner. The quick check is enough for a first snapshot.
+
+### Pedal readings
 
 For a single photo covering both access and readings, choose **Check pedal sources** first. After the lookup finishes, select **Pedal readings**. The first line includes the gas access mode when it fits. Otherwise look on the second page.
 
-With the vehicle secured in Park, parking brake applied, drive-ready and engine off, leave both pedals untouched. Open **Crosstown Inputs**, wait 5 to 10 seconds, then select **Pedal readings**. One photo of the first screen is enough for a baseline. **More pedal data** shows details from that same instant. Select **Back to overview** and **Pedal readings** again to refresh. There is no need to run the name search again.
+In a manual session, leave both pedals untouched. Select **Pedal readings** once the vehicle status is available. **More pedal data** shows details from that same instant. Select **Back to overview** and **Pedal readings** again to refresh. There is no need to run the name search again.
 
 The first screen shows the actual accelerator angle in raw counts, its raw qualifier and two sources of driver braking status. **DSC brake** uses the stabilization management message. **A4A read** shows the reply to a single request for the infotainment field, alongside the last notification if available. Both may relay the same source. **Msgs** counts received notifications, even repeated or invalid ones. **Changes** counts differences between consecutive readable statuses, including any changes in validity. Neither count indicates pedal travel, pressure or how many times someone pressed a pedal.
 
@@ -54,7 +68,7 @@ No reading is interpreted as torque just because it changes with steering angle.
 
 ## Signal snapshot
 
-With the vehicle secured in Park, parking brake applied, drive-ready off and the engine off, open **Crosstown Inputs** from the Store after installation. Leave the controls alone. Wait a few seconds, then choose **Signal snapshot**. Photograph that screen and then choose **Vehicle signals** for the second photo. Do not start the engine or turn the wheel against resistance to obtain readings.
+With the vehicle secured in Park, parking brake applied, drive-ready off and the engine off, choose **Start diagnostics (30 s)**. Leave the controls alone. Wait a few seconds, then choose **Signal snapshot**. **Vehicle signals** shows the second page. Do not start the engine or turn the wheel against resistance to obtain readings.
 
 The snapshot freezes receipt status when selected. Select **Back to overview** and take another snapshot to refresh it. The two gear sources are selector stage and powertrain selection. The parking brake is separate from the foot brake. Wheel A and B are separate steering angle feeds and may duplicate each other. Span is the largest valid reading minus the smallest, in raw counts. A small span can be sensor noise. A zero span means every accepted reading for that feed was identical. A subscription with no samples displays **no packets**. A sample rejected by the decoder shows **invalid** or **bad**, with a short reason or the reported code. No missing or invalid value is converted to zero.
 
@@ -65,7 +79,7 @@ The snapshot freezes receipt status when selected. Select **Back to overview** a
 
 The overview shows live signed wheel angle counts and accelerator counts only when recent readings agree on Park, zero speed, zero engine RPM, engine status off, applied parking brake and the candidate standby state WOHNEN. Missing or conflicting information hides the live readings. These are observations only. Never use the app to determine whether the vehicle is safe to operate. Peak is the highest number of valid notifications in a rolling second for the displayed source, capped at 500. It is not a guaranteed sample rate.
 
-**Reset sample counts** clears input history. Leaving the page clears all observations. While visible, the app requests speed, RPM, engine status and parking brake once per second and listens for changes to the listed attributes. Steering torque and foot-brake pressure have no verified mapping here. No buttons or vehicle controls are captured.
+**Reset sample counts** clears input history. Leaving the page clears all observations. During the optional 30-second diagnostic session, the app requests speed, RPM, engine status and parking brake once per second and listens for changes to the listed attributes. Steering torque and foot-brake pressure have no verified mapping here. No buttons or vehicle controls are captured.
 
 ## Development
 
@@ -77,6 +91,7 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
     node tools/test_readings.js
     node tools/test_sources.js
     node tools/test_snapshot.js
+    node tools/test_quick.js
     node tools/test_torque.js
     node tools/sim.js
     node tools/soak.js
