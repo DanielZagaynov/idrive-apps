@@ -2,8 +2,14 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.4.1 keeps the existing selection and settings,
+this directory. Version 0.4.2 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
+
+On a cold launch, the app keeps the first tile press while iDrive sets up
+the page. It retries the native controls if iDrive delays or rejects them.
+The page opens before the app loads the preview cache. If iDrive accepts
+the tile request but never displays the page, the app requests the page
+directly once.
 
 ## Choosing a theme
 
@@ -113,7 +119,7 @@ both copies of the image data. Available headroom on a specific car depends
 on other running apps.
 
 The owner confirmed the previous Christmas Wood build and switching on
-the car. Version 0.4.1 has desktop and protocol simulator coverage. The
+the car. Version 0.4.2 has desktop and protocol simulator coverage. The
 physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 
@@ -131,6 +137,9 @@ node tools/test_browse.js
 node tools/test_instruments.js
 node tools/test_gallery.js
 node --expose-gc tools/sim.js
+node tools/link_sim.js ../../../mgu-store-ref
+node --expose-gc tools/sim.js --linked --startup --early-tap --slow-hmi --silent-entry
+node --expose-gc tools/sim.js --linked
 node tools/build.js --no-assets --mgu-store ../../../mgu-store-ref
 ```
 

@@ -29,6 +29,11 @@ const { encode } = require('./pngenc.js');
 const { decode } = require('../src/png.js');
 
 const APP = path.join(__dirname, '..');
+const linked = process.argv.indexOf('--linked') >= 0;
+const startup = process.argv.indexOf('--startup') >= 0;
+const earlyTap = process.argv.indexOf('--early-tap') >= 0;
+const slowHmi = process.argv.indexOf('--slow-hmi') >= 0;
+const silentEntry = process.argv.indexOf('--silent-entry') >= 0;
 const OUT = path.join(APP, 'sim-out');
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\daniel_themes_sim_${process.pid}` : path.join(os.tmpdir(), `daniel_themes_sim_${process.pid}.sock`);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-sim-'));
@@ -232,7 +237,11 @@ Object.keys(ui.containers).forEach((cid) => {
     const c = ui.containers[cid], state = new EventEmitter();
     state.getId = () => Number(cid); state.name = c.name; byName[c.name] = state;
     state.updateResources = () => {
-        if (refusePush > 0) { refusePush--; return Promise.reject(new Error('HMI not ready')); }
+        if (refusePush > 0) {
+            refusePush--;
+            if(slowHmi) return new Promise(()=>{});
+            return Promise.reject(new Error('HMI not ready'));
+        }
         pushed.add(c.name);
         return Promise.resolve();
     };
@@ -264,7 +273,18 @@ rhmi.flush=()=>Promise.resolve();
 const entryStates = {};
 rhmi.getByName = (n) => byName[n] || null;
 rhmi.mapEntryState = (uuid, st) => { entryStates[uuid] = st; return Promise.resolve(); };
-rhmi.openEntryState = (uuid) => { const st = entryStates[uuid]; if (st && !pushed.has(st.name)) openedBlank.push(st.name); if (st) st.emit('visible', { visible: true }); return Promise.resolve(); };
+rhmi.openEntryState = (uuid) => {
+    if (silentEntry) return new Promise(()=>{});
+    const st = entryStates[uuid];
+    if (st && !pushed.has(st.name)) openedBlank.push(st.name);
+    if (st) st.emit('visible', { visible: true });
+    return Promise.resolve();
+};
+rhmi.openState = name => {
+    if (!pushed.has(name)) openedBlank.push(name);
+    byName[name].emit('visible', {visible:true});
+    return Promise.resolve();
+};
 let availability = null, pushedAtEnable = 0;
 /* what the app reported to MainApp, in order: 'active', 'visible', 'hidden' */
 const reports = [];
@@ -272,11 +292,16 @@ let sdkApp = null;
 class OnlineApp extends EventEmitter {
     constructor() {
         super(); sdkApp = this;
-        this.rhmiApplication = rhmi; this.appDescription = appDescription; this.startReason = 'AUTOSTART';
+        this.rhmiApplication = rhmi; this.appDescription = appDescription; this.startReason = startup && !earlyTap ? 'ENTRY_POINT' : 'AUTOSTART';
         this._initialized = false; this._appStatusService = null;
     }
     start() {
-        setImmediate(() => { this._appStatusService = {}; this.emit('appStatusProxyReady'); this.emit('initialized'); });
+        setImmediate(() => {
+            this._appStatusService = {};
+            this.emit('appStatusProxyReady');
+            if (earlyTap) this.emit('entryPointExecute', appDescription.application.entryPoints[0].uuid);
+            setImmediate(()=>this.emit('initialized'));
+        });
         return Promise.resolve();
     }
     initialized() { this._initialized = true; return Promise.resolve(); }
@@ -382,9 +407,21 @@ function step(title) { console.log(`  ${title}: status "${status()}", ${visible(
 
 server.listen(PIPE, () => {
     console.log(`daniel_themes on a stand-in cluster-render (${PIPE})`);
-    require(path.join(APP, manifest.modules[0]));
-    run().catch((e) => fail(`sim: ${e.stack || e}`)).then(finish);
+    if (linked) global.themeStubs = stubs;
+    require(path.join(APP, linked ? 'sim-out/linked.js' : manifest.modules[0]));
+    (startup ? startOnly() : run()).catch((e) => fail(`sim: ${e.stack || e}`)).then(finish);
 });
+
+async function startOnly() {
+    const start=Date.now();
+    while (!(sdkApp && sdkApp._pageVisible && shown.themesPreview.Graphic) && Date.now()-start<3200) await wait(40);
+    step('cold launch after '+(Date.now()-start)+' ms');
+    if(!sdkApp._pageVisible || !shown.themesPreview.Graphic || openedBlank.length) fail('tile did not open a populated gallery');
+    if(!sdkApp._initialized || availability!=='ENABLED' || reports.indexOf('visible')<0) fail('startup never reported visible');
+    if(!pushedAtEnable) fail('tile enabled before accepting page resources');
+    if(sdkApp._preview) await sdkApp._preview.close();
+    if(sdkApp._gallery) sdkApp._gallery.close();
+}
 
 async function run() {
     /* the first push is refused: the tile must still come, and opening it must push again */
@@ -394,7 +431,7 @@ async function run() {
     if (layers.size !== layersFor(theme)) fail(`${layers.size} layers, expected ${layersFor(theme)} (plates, levels, 2 needles, 2 hubs, readouts)`);
     if (visible()) fail('layers visible before the car sent a speed');
     if (availability !== 'ENABLED') fail(`tile ${availability}`);
-    if (pushedAtEnable) fail('the refused first push of the page counted as done');
+    if (!pushedAtEnable) fail('failed first row push was not retried before enabling the tile');
     if (reports[0] !== 'active') fail(`MainApp was not told the app is active at start (reports: ${reports.join(', ')})`);
 
     /* the tile tapped: the page opens and MainApp hears it is visible (the

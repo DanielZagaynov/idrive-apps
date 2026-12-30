@@ -38,7 +38,7 @@ const PRESS_DEDUPE_MS = 400;
 const GATE_MS = 250;                    // how often the show rule is looked at
 const RENDERER_MISSING_MS = 15000;      // no answer from cluster-render this long: say it is not installed
 const CLUSTER_AFTER_MS = 20000;         // the theme starts by then even if the page setup never finishes
-const PUSH_MS = 4000;                   // the HMI's answer to the page's rows is waited for this long
+const PUSH_MS = 950;                    // one bounded attempt to send the native rows
 const HIDE_SETTLE_MS = 300;            // a page hidden this long (not shown again meanwhile) counts as gone
 
 /* Where the app keeps its files: next to its installed package on the car;
@@ -117,11 +117,17 @@ class Themes extends OnlineApp {
         this._pickerOrigin = null;
         this._visible = false;
         this._pagePushed = false;          // the HMI has the page's rows
+        this._pageReady = false;
+        this._pendingEntry = null;
+        this._openRequest = 0;
         this._hideTimer = null;
 
         /* MainApp stops an app that does not report itself active once its
          * status channel is up (idrive7-apps kit/runtime/mgu.js). */
-        this.on('appStatusProxyReady', () => this._reportActive());
+        this.on('appStatusProxyReady', () => {
+            if (this._visible && this._pageReady) this._reportVisible();
+            else this._reportActive();
+        });
         this.on('changeVisibility', (data) => { if (data && data.visible === false) this._setVisible(false); });
         /* The page and the tile first: until the entry point is ENABLED and
          * MainApp told the app is initialized, the HMI shows "Loading app".
@@ -135,7 +141,7 @@ class Themes extends OnlineApp {
             const startCluster = () => { if (!started && !this._stopping) { started = true; this._startCluster(); } };
             this._setupHmi()
                 .catch((err) => logger.error(`themes HMI setup failed: ${err && err.message}`))
-                .then(() => setTimeout(startCluster, 0));
+                .then(() => setTimeout(startCluster, this._visible ? 350 : 0));
             setTimeout(startCluster, CLUSTER_AFTER_MS);
         });
         this.on('shutdown', (reason) => this._stop(reason));
@@ -442,6 +448,7 @@ class Themes extends OnlineApp {
         });
         rhmi.on('restoreHmi', () => {
             this._pagePushed = false;
+            this._pushing = null;
             if (this._preview) this._preview.id = null;
             this._pushPage().then(() => this._render(true));
         });
@@ -453,9 +460,10 @@ class Themes extends OnlineApp {
             clearTimeout(this._hideTimer);
             this._pageVisible = isTrue(ev && ev.visible);
             if (this._pageVisible) {
+                clearTimeout(this._openTimer);
                 this._setVisible(true);
-                if (this._gallery) { this._gallery.open(); this._gallery.show(true); }
                 this._render(true);
+                this._prepareGallery();
             } else {
                 this._leavePicker();
                 if (this._gallery) this._gallery.show(false);
@@ -465,17 +473,46 @@ class Themes extends OnlineApp {
 
         const foreground = this._startedForeground();
         return this._pushPage()
+            .then(() => this._pagePushed ? undefined : this._pushPage())
             .then(() => this._registerEntryPoint())
             .then(() => {
-                if (foreground) this.registerActive();
+                if (foreground || this._pendingEntry) this._reportActive();
                 return this.initialized();
             })
             .then(() => {
+                if (this._stopping) return;
+                this._pageReady = true;
                 if (this._visible) this._reportVisible();
-                this._render(true);
-                const last = this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid();
-                return last ? this._open(last) : undefined;
+                // Some cold launches report only a start reason, or execute
+                // the entry before mapEntryState. Preserve either request.
+                const last = this._pendingEntry || (this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid());
+                this._pendingEntry = null;
+                const entry = last || (foreground && !this._pageVisible && this._entryUuid);
+                if (entry) this._open(entry);
+                else this._render(true);
             });
+    }
+
+    _prepareGallery() {
+        if (!this._assets || !this._themes.length || !this._gallery || !this._pageVisible) return;
+        if (this._preparing) {
+            if (this._gallery.connected) this._gallery.show(true);
+            return;
+        }
+        // The HMI page must be usable before preview decompression, vehicle
+        // signals or a renderer connection can take up the event loop.
+        this._preparing = true;
+        const open = () => {
+            if (!this._visible || !this._pageVisible || this._stopping) return;
+            try { this._gallery.open(); this._gallery.show(true); }
+            catch (e) { logger.warn('Native gallery only: ' + e.message); }
+        };
+        this._galleryTimer = setTimeout(open, 950);
+        warm(this._assets, this._themes, err => {
+            clearTimeout(this._galleryTimer);
+            if (err) logger.warn('Preview cache: ' + err.message);
+            open();
+        });
     }
 
     /* Gives the HMI the page's rows, as the Store and Maps on cluster do
@@ -484,13 +521,18 @@ class Themes extends OnlineApp {
      * made again when the page opens. */
     _pushPage() {
         if (this._pagePushed) return Promise.resolve();
+        if (this._pushing) return this._pushing;
         let timer;
         const push = Promise.resolve()
             .then(() => this._main.updateResources())
             .then(() => { this._pagePushed = true; logger.info('page rows pushed'); })
             .catch((err) => logger.warn(`page rows not pushed: ${err && err.message}`));
         const limit = new Promise((resolve) => { timer = setTimeout(resolve, PUSH_MS); });
-        return Promise.race([push, limit]).then(() => clearTimeout(timer));
+        const pending = this._pushing = Promise.race([push, limit]).then(() => {
+            clearTimeout(timer);
+            if (this._pushing === pending) this._pushing = null;
+        });
+        return pending;
     }
 
     _startedForeground() {
@@ -504,6 +546,7 @@ class Themes extends OnlineApp {
         const ours = this.getEntryPoints().find((ep) => described.some((d) => d.uuid === ep.getDescription().uuid));
         if (!ours) return Promise.reject(new Error('no entry point handed over by the manager'));
         const description = ours.getDescription();
+        this._entryUuid = description.uuid;
         return ours.init()
             .then(() => this.rhmiApplication.mapEntryState(description.uuid, this._main))
             .then(() => ours.setAvailability('ENABLED'))
@@ -523,23 +566,22 @@ class Themes extends OnlineApp {
         if (this._stopping || this._visible === visible) return;
         this._visible = visible;
         if (!visible) {
+            this._openRequest++;
+            clearTimeout(this._openTimer);
+            clearTimeout(this._galleryTimer);
+            this._preparing = false;
             this._leavePicker();
             cool();
-        } else if (this._assets && this._themes.length) {
-            warm(this._assets, this._themes, err => {
-                if (err) logger.warn('Preview cache: ' + err.message);
-                else if (this._gallery && this._gallery.shown) this._gallery.paint();
-            });
         }
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
-        if (this._gallery) this._gallery.show(visible && this._pageVisible);
-        if (visible) this._render(true);
         this._reportVisible();
+        if (this._gallery && !visible) this._gallery.show(false);
+        if (visible && this._pageVisible) { this._render(true); this._prepareGallery(); }
     }
 
     _reportVisible() {
-        if (!this._initialized || !this._appStatusService) return;   // reported once initialized
+        if (!this._pageReady) return;
         let reports;
         try {
             reports = this._visible ? [this.registerActive(), this.registerHmiVisible()] : [this.unregisterHmiVisible()];
@@ -550,15 +592,37 @@ class Themes extends OnlineApp {
     }
 
     _open(uuid) {
-        if (this._stopping || !this.rhmiApplication || !uuid) return Promise.resolve();
+        if (this._stopping) return Promise.resolve();
+        if (!this._pageReady) {
+            this._pendingEntry = uuid || true;
+            return Promise.resolve();
+        }
+        if (!this.rhmiApplication) return Promise.resolve();
+        const request = ++this._openRequest;
+        clearTimeout(this._openTimer);
         this._index = Math.max(0,this._themes.findIndex((t)=>t.id === this._settings.theme));
-        this._setVisible(true);
+        if (this._visible) this._reportVisible();
+        else this._setVisible(true);
+        if (this._pageVisible) {
+            this._render(true);
+            this._prepareGallery();
+            return Promise.resolve();
+        }
+        const current = () => this._visible && !this._stopping && request === this._openRequest;
+        let retried = false;
+        const fallback = () => {
+            if (!current() || this._pageVisible || retried || typeof this.rhmiApplication.openState !== 'function') return;
+            retried = true;
+            Promise.resolve().then(() => this.rhmiApplication.openState(MAIN))
+                .catch(err => logger.warn('Native page retry failed: ' + err.message));
+        };
         return this._pushPage()
             .then(() => {
-                this._render(true);
-                return this.rhmiApplication.openEntryState(uuid);
+                if (!current()) return;
+                this._openTimer = setTimeout(fallback, 1200);
+                return this.rhmiApplication.openEntryState(typeof uuid === 'string' ? uuid : this._entryUuid);
             })
-            .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`));
+            .catch(err => { logger.warn('openEntryState failed: ' + err.message); fallback(); });
     }
 
     _bind(action, handler) {
@@ -620,6 +684,8 @@ class Themes extends OnlineApp {
     }
 
     _stop(reason) {
+        clearTimeout(this._openTimer);
+        clearTimeout(this._galleryTimer);
         if (this._stopping) return this._stopping;
         logger.info(`${APP_ID} shutting down (${reason})`);
         if (this._gate) clearInterval(this._gate);
