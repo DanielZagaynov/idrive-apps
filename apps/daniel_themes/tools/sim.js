@@ -27,6 +27,8 @@ const EventEmitter = require('events');
 const Module = require('module');
 const { encode } = require('./pngenc.js');
 const { decode } = require('../src/png.js');
+const { samplePicture } = require('../src/gallery.js');
+const { LABELS, markerPose } = require('../src/gauges.js');
 
 const APP = path.join(__dirname, '..');
 const linked = process.argv.indexOf('--linked') >= 0;
@@ -43,7 +45,15 @@ const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-sim-'));
 process.env.CLUSTER_RENDER_SOCKET = PIPE;
 process.env.MGU_RENDERD_SOCKET = PIPE + '_native_only';
 process.env.THEMES_DATA = DATA;
-if (background) fs.writeFileSync(path.join(DATA,'settings.json'),JSON.stringify({theme:'christmas',enabled:true,wheelMenu:true}));
+if (background) fs.writeFileSync(path.join(DATA,'settings.json'),JSON.stringify({theme:'christmas',enabled:true,wheelMenu:true,gaugeMode:'fill',glow:true}));
+const modeCases = {
+    'legacy-off': [{glow:false}, 'needle'],
+    'legacy-on': [{glow:true}, 'both'],
+    'saved-fill': [{gaugeMode:'fill',glow:true}, 'fill'],
+    'saved-needle': [{gaugeMode:'needle',glow:false}, 'needle'],
+    'bad-mode': [{gaugeMode:'wrong'}, 'both']
+};
+if (modeCases[scenario]) fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify(modeCases[scenario][0]));
 process.env.THEMES_ASSETS = path.join(APP, 'package', 'assets');
 if (!fs.existsSync(OUT)) fs.mkdirSync(OUT);
 
@@ -440,10 +450,15 @@ async function waitForRpm(value) {
 }
 
 function needleAt(g, value) {
-    if(theme[g].digital) return;
+    if (theme[g].digital) {
+        const want = markerPose(theme, g, value), l = layers.get(sdkApp._theme.refs['needle_' + g]);
+        if (!l || !l.visible || l.x !== want.x || l.y !== want.y || Math.abs(l.rotate - want.rotate) > .3)
+            fail(theme.id + ' ' + g + ' tape pointer misplaced at ' + value);
+        return;
+    }
     const want = aim(theme[g], value), l = Array.from(layers.values()).find((layer)=>
         layer.iw===theme.needle.length+16 && layer.ih===24 && layer.x===theme[g].pivot[0]-theme.needle.pivotX);
-    if (!l) { fail(`no ${g} needle layer`); return; }
+    if (!l || !l.visible) { fail(`no visible ${g} needle layer`); return; }
     if (Math.abs(l.rotate - want.rotate) > 0.3) fail(`${g} needle at ${l.rotate.toFixed(1)} deg for ${value}, expected ${want.rotate.toFixed(1)}`);
     if (Math.abs(l.sx * theme.needle.length - want.length) > 2) fail(`${g} needle ${Math.round(l.sx * theme.needle.length)} px long for ${value}, expected ${Math.round(want.length)}`);
 }
@@ -456,7 +471,7 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
 }
 // Speed and RPM are painted into the instrument plates.
 const fuelCount = (t) => (t.fuel ? 1 : 0) + (t.temp ? 1 : 0);   // the fuel and temperature gauges
-const layersFor = (t) => (t.plates || [1]).length + fuelCount(t) + (t.speed.digital?0:2) + (t.rpm.digital?0:2) + Object.keys(t.readouts).length;
+const layersFor = (t) => (t.plates || [1]).length + fuelCount(t) + (t.speed.digital?1:2) + (t.rpm.digital?1:2) + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }
 
 server.listen(PIPE, () => {
@@ -493,6 +508,8 @@ async function backgroundWheel(){
     click();
     await waitForTheme('tide',true);
     if(openCount || sdkApp._visible || !saved().wheelMenu || saved().theme!=='tide')fail('hidden apply stole focus or lost settings');
+    if (saved().gaugeMode !== 'fill' || sdkApp._theme.gaugeMode !== 'fill' ||
+        layers.get(sdkApp._theme.refs.needle_rpm).visible || !sdkApp._theme.bars.rpm.count) fail('wheel apply lost fill-only preference');
     list();drive({stage:'D',gearWire:3});
     if(held || sdkApp._theme.pickerRef)fail('held wheel outside Park');
     drive(parked);sdkApp._applyGate();
@@ -548,7 +565,7 @@ async function backgroundWheel(){
     drive(parked);
     await waitForTheme('tide', false);
     await waitForRpm(780);
-    if (layers.has(pickerRef) || visible() !== layersFor(theme)) fail('menu layer remained after wheel release');
+    if (layers.has(pickerRef) || visible() !== layersFor(theme) - 4) fail('menu remained or a needle returned after wheel release');
     levelAt('speed', 0);
     levelAt('rpm', 780);
     step('background wheel, no centre screen takeover, movement, expiry, reopen and BMW release');
@@ -585,6 +602,14 @@ async function startOnly() {
             await wait(100);
             if (!onDisplay) fail('tile did nothing on return from BMW apps list after '+event);
         }
+    }
+    if (modeCases[scenario]) {
+        const mode = modeCases[scenario][1];
+        if (sdkApp._settings.gaugeMode !== mode || shown.themesGlow.Text !== 'Gauges  /  ' + LABELS[mode])
+            fail('wrong restored gauge style ' + scenario);
+        const file = shown.themesPreview.Graphic;
+        if (!file || !fs.readFileSync(file).equals(samplePicture(process.env.THEMES_ASSETS, 'christmas', mode, true, true)))
+            fail('wrong restored preview ' + scenario);
     }
     if (initCount !== 1) fail('initialized called '+initCount+' times');
     step((scenario || 'cold launch')+' after '+(Date.now()-start)+' ms');
@@ -763,22 +788,27 @@ async function run() {
     if (visible() !== layers.size) fail('layers not visible after Turn theme on');
 
     await wait(450);
-    byName.themesGlow.emit('action', { row: 0 });
-    await wait(500);
-    step('glow turned off on the page');
-    if (visible() !== layers.size) fail('turning off gauge fill hid instruments');
-    levelAt('speed', 0); levelAt('rpm', 0);
-    saved = null;
-    try { saved = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')); } catch (e) { /* checked below */ }
-    if (!saved || saved.glow !== false || saved.enabled !== true) fail(`settings.json after glow off: ${JSON.stringify(saved)}`);
-    if (shown.themesGlow.Text !== 'Turn gauge fill on') fail(`glow button reads "${shown.themesGlow.Text}"`);
-    console.log(`    ${snapshot('6-glow-off.png')}`);
-    await wait(450);
-    byName.themesGlow.emit('action', { row: 0 });
-    await wait(500);
-    step('glow turned on again');
-    if (visible() !== layers.size || !sdkApp._theme.bars.speed.count || !sdkApp._theme.bars.rpm.count)
-        fail('gauge fill did not come back');
+    const startTheme = sdkApp._theme, startHellos = stats.hellos;
+    for (const mode of ['needle', 'fill', 'both']) {
+        byName.themesGlow.emit('action', { row: 0 });
+        await wait(520);
+        step('gauge style ' + mode);
+        if (sdkApp._theme !== startTheme || stats.hellos !== startHellos) fail('mode change reloaded the cluster');
+        if (visible() !== layers.size - (mode === 'fill' ? 4 : 0)) fail('unexpected visible layers in ' + mode);
+        levelAt('speed', mode === 'needle' ? 0 : 50);
+        levelAt('rpm', mode === 'needle' ? 0 : 2000);
+        if (mode !== 'fill') { needleAt('speed', 50); needleAt('rpm', 2000); }
+        else for (const k of ['needle_speed','needle_rpm','hub_speed','hub_rpm'])
+            if (layers.get(startTheme.refs[k]).visible) fail('fill only still showed ' + k);
+        saved = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8'));
+        if (saved.gaugeMode !== mode || saved.glow !== (mode !== 'needle') || !saved.enabled) fail('style was not saved ' + mode);
+        if (shown.themesGlow.Text !== 'Gauges  /  ' + LABELS[mode]) fail('wrong mode label');
+        const pic = shown.themesPreview.Graphic;
+        if (!pic || !handles.has(pic) || handles.size !== 1 ||
+            !fs.readFileSync(pic).equals(samplePicture(process.env.THEMES_ASSETS, theme.id, mode, true, true)))
+            fail('native preview or resource handle mismatch in ' + mode);
+        console.log('    ' + snapshot('6-' + mode + '.png'));
+    }
 
     /* every theme from the page: its own plate, needles, levels and readouts */
     const list = JSON.parse(fs.readFileSync(path.join(APP, 'package', 'assets', 'themes.json'), 'utf8')).themes;

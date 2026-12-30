@@ -4,9 +4,10 @@
 const assert = require('assert');
 const path = require('path');
 const { Gallery, wrap } = require('../src/gallery.js');
+const { nextMode } = require('../src/gauges.js');
 const assets = path.join(__dirname, '../package/assets');
 const list = require('../package/assets/themes.json').themes;
-const state = { themes: list, index: 0, active: 'christmas', status: 'live', enabled: true, glow: true, wheelMenu: false };
+const state = { themes: list, index: 0, active: 'christmas', status: 'live', enabled: true, gaugeMode: 'both', wheelMenu: false };
 const events = [];
 const seen = new Map();
 let frames = 0,
@@ -21,7 +22,7 @@ const gallery = new Gallery(
         if (action === 'browse') state.index = wrap(state.index + step, list.length);
         if (action === 'apply') state.active = list[state.index].id;
         if (action === 'toggle') state.enabled = !state.enabled;
-        if (action === 'glow') state.glow = !state.glow;
+        if (action === 'glow') state.gaugeMode = nextMode(state.gaugeMode);
         if (action === 'wheelMenu') state.wheelMenu = !state.wheelMenu;
         gallery.paint(step);
     },
@@ -159,10 +160,16 @@ try {
     knob(518, 1, 0);
     knob(518, 0, 7);
     knob(518, 1, 0);
-    assert(!state.enabled && !state.glow);
+    assert(!state.enabled && state.gaugeMode === 'needle');
+    knob(518, 2, 0);
+    assert.strictEqual(state.gaugeMode, 'needle', 'a held press advanced twice');
+    knob(518, 0, 0);
     tap(388, 516);
     tap(1100, 511);
-    assert(state.enabled && state.glow);
+    assert(state.enabled && state.gaugeMode === 'fill');
+    tap(900, 520);
+    assert.strictEqual(state.gaugeMode, 'both');
+    assert.strictEqual(state.active, 'apex');
     tap(1340,510);
     assert(state.wheelMenu);
     for (let n=0;n<3;n++) { knob(518,0,7); knob(518,0,0); }

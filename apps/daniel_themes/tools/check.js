@@ -212,6 +212,7 @@ Object.keys(Car.FIELDS).forEach((iface) => {
 });
 const { decode } = require('../src/png.js');
 const { Bar } = require('../src/bars.js');
+const { MARKER } = require('../src/gauges.js');
 const allowRender = process.argv.indexOf('--allow-render-plate') >= 0;
 const warnings = [];
 const assetsDir = path.join(APP, tree, 'assets');
@@ -233,6 +234,20 @@ const themesList = readJson(`${tree}/assets/themes.json`);
     const needleImg = t && t.hubRadius ? png('needle.png') : null;
     png('preview.png',864,324);
     png('native.png',960,227);
+    const { samplePicture } = require('../src/gallery.js');
+    for (const native of [false, true]) {
+        try {
+            const seen = [];
+            for (const mode of ['both', 'needle', 'fill']) {
+                const sample = samplePicture(assetsDir, th.id, mode, native, true);
+                const pixels = (native ? decode(sample) : sample).data;
+                if (seen.some(buf => buf.equals(pixels))) fail(th.id + ': duplicate ' + mode + ' preview');
+                seen.push(pixels);
+            }
+        } catch (e) {
+            fail(th.id + ' gauge previews: ' + e.message);
+        }
+    }
     const picker = require('../src/picker.js');
     png('picker.png',picker.WIDTH,picker.HEIGHT);
     if (t) {
@@ -262,7 +277,7 @@ const themesList = readJson(`${tree}/assets/themes.json`);
             if (needleImg) bytes += needleImg.width * needleImg.height * 4;
             bytes += 4 * 4 * t.hubRadius * t.hubRadius;
             png('hub_'+g+'.png',2*t.hubRadius,2*t.hubRadius);
-        }
+        } else if (t[g]) bytes += 4 * MARKER.w * MARKER.h;
         if (!t.fuel || !t.temp || !t.readouts.range || !t.readouts.rpm || !t.readouts.gear || !t.readouts.speed) fail(th.id + ': incomplete instrument set');
         Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });
         const withMenu = bytes + picker.WIDTH * picker.HEIGHT * 4;
@@ -299,7 +314,7 @@ if (browse.length !== require('../src/picker.js').BYTES * themesList.themes.leng
 const sourceIds = fs.readdirSync(path.join(APP,'themes')).filter(n=>n.endsWith('.json')).map(n=>n.slice(0,-5));
 const ids = ((themesList && themesList.themes)||[]).map(t=>t.id);
 if (ids.length < 17 || new Set(ids).size !== ids.length || sourceIds.sort().join()!==ids.slice().sort().join()) fail('Theme catalog is incomplete or duplicated');
-for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','glow','wheelMenu','wheelDisabled','wheelHow','failed','loading','live','waiting'])) {
+for (const key of ids.concat(ids.map((id,i)=>'count'+i),['apply','enable','preview','current','stock','toggle','gauges','mode_needle','mode_fill','mode_both','wheelMenu','wheelDisabled','wheelHow','failed','loading','live','waiting'])) {
     if (!gallery[key]) fail('Missing gallery label '+key);
 }
 const lock = readJson(tree+'/npm-shrinkwrap.json');

@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.5.1 keeps the existing selection and settings,
+this directory. Version 0.5.2 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -20,23 +20,28 @@ Open **Cluster Themes** while parked. The large picture is the sample
 you are browsing. Its neighbours show what comes next. The speed, map
 and other readings in the gallery are examples. Only **Apply theme**
 changes the active design and turns it on. **Cluster** returns to the
-BMW instruments or restores the saved design. **Gauge fill** controls
-the speed and RPM bars independently of fuel and temperature. It uses
-the previous Glow setting and defaults to on for a new installation.
+BMW instruments or restores the saved design.
+
+Press **Gauges** to cycle through **Needle only**, **Fill only** and
+**Both**. The large preview and the active theme change immediately.
+The choice applies to speed and RPM on every theme and is saved automatically.
+It leaves fuel, temperature and the digital readouts alone. Both is the
+default. An older installation with Gauge fill or Glow turned off starts
+in Needle only. The small browsing thumbnails use the Both sample.
 
 - With the `mgu-render/1` layer and controller support, turn the iDrive
   knob or tilt left or right to browse. Press to apply. Tilt down for
-  Cluster, down again for Gauge fill, then down once more for Wheel menu.
+  Cluster, down again for Gauges, then down once more for Wheel menu.
   Tilt up to return to Apply.
 - With touch support, swipe horizontally or tap a side preview. Where
   BMW controls the knob, the highlight follows the native buttons.
 - Without a compatible screen renderer, the iDrive page shows a
   three-theme preview with native Previous, Next, Apply, on/off and
-  gauge fill controls. Wheel menu is in the rendered gallery. The fallback uses
+  Gauges controls. Wheel menu is in the rendered gallery. The fallback uses
   the native 0.4.3 page layout so older cached pages have matching controls.
   The cluster only requires `cluster-render`.
 
-### Live gauge fill
+### Gauge styles
 
 Each bar grows from zero to the current reading. The leading edge and
 needle follow the same smoothed signal. The speed bar clears at a stop
@@ -45,8 +50,9 @@ the theme's display unit. The tachometer uses the engine speed in RPM.
 
 The channel follows the artwork on each side. The printed ticks and
 numbers remain visible above the colour. Round, angular and straight
-instruments have their own paths. On the straight instruments, the
-marker follows the tape. The parked menu can open over a live tachometer.
+instruments have their own paths. On digital scales a short moving
+pointer follows the track instead of sweeping across the readouts.
+The parked menu can open over a live tachometer.
 
 ### Right-side theme list
 
@@ -130,7 +136,7 @@ sample has arrived in the last 2.5 seconds. The gate checks every 250 ms.
 If the signal goes stale or an essential layer is refused, the app
 withdraws the overlay. RPM also expires. Digital readouts use the latest
 sample. The bars update on the same tick as the needles. If a bar file
-is missing or invalid, that side retains the original unfilled face.
+is missing or invalid, the affected gauge keeps its pointer in all three modes.
 
 Fuel uses the original 59 L assumption and range is converted from km
 to miles. Both come from `KombiIF.statusRangeTankStatus`. Engine
@@ -177,6 +183,7 @@ node tools/test_picker.js
 node tools/test_browse.js
 node tools/test_instruments.js
 node tools/test_bars.js
+node tools/test_modes.js
 node tools/test_gallery.js
 node --expose-gc tools/sim.js
 node tools/link_sim.js ../../../mgu-store-ref
@@ -218,13 +225,17 @@ node tools/build.js --mgu-store ../../../mgu-store-ref
   animated gauge resources and compiles the readouts. `tools/preview.js`
   and `tools/gallery_preview.js` run the cluster layers and gallery
   draw commands to produce previews and `sim-out/collection.jpg`.
+  Run `node tools/build_modes.js` after rebuilding both previews. It stores
+  only the differences for Needle only and Fill only in each `modes.bin`.
+  A full asset build runs all three steps.
 - `tools/rail_profiles.js` holds the measured channel outlines and colours.
   `tools/build_bars.js` combines these with the needle calibration and
   printed ticks into `bar_speed.bin` and `bar_rpm.bin`. Rebuild both after
   changing a plate or a scale. `src/bars.js` paints only changed regions
   of the existing plates. The original `level` parameters still inform
   the artwork generator for certain unlit tracks.
-- `src/car.js`, `src/cluster.js` and `src/themes.js` supply the readings,
+- `src/gauges.js` holds the three modes and pointer geometry.
+  `src/car.js`, `src/cluster.js` and `src/themes.js` supply the readings,
   animate the instruments and control visibility. `src/gallery.js`
   manages both preview paths. `tools/gen_rhmi.js` builds the native page.
 - The older `designer/index.html` presets can still be exported for

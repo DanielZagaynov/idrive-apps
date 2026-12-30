@@ -6,7 +6,7 @@ const path = require('path');
 const cases = [[], ['--early-tap'], ['--slow-hmi'], ['--silent-entry'],
     ['--early-tap','--slow-hmi','--silent-entry']];
 for (const name of ['reentry','visibility','late-screen','busy-screen','pending-init','busy-map','retry','stack','cancel',
-    'cached-page','missing-control','busy-control']) {
+    'cached-page','missing-control','busy-control','legacy-off','legacy-on','saved-fill','saved-needle','bad-mode']) {
     cases.push(['--case=' + name]);
 }
 for (const args of cases) {

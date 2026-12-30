@@ -6,6 +6,7 @@ const path = require('path');
 const sharp = require('sharp');
 const { createCanvas, ImageData } = require('@napi-rs/canvas');
 const { Pictures, draw, W, H } = require('../src/gallery.js');
+const { MODES, LABELS } = require('../src/gauges.js');
 const assets = path.join(__dirname, '../package/assets');
 const out = path.join(__dirname, '../sim-out');
 
@@ -87,7 +88,8 @@ async function gallery() {
     label('enable', 'Turn theme on');
     label('apply', 'Apply theme');
     label('toggle', 'Cluster');
-    label('glow', 'Gauge fill', 26);
+    label('gauges', 'Gauges', 20, '#b1c5dc', 'normal');
+    MODES.forEach(mode => label('mode_' + mode, LABELS[mode], 26));
     label('wheelMenu','Wheel menu',25);
     label('wheel', 'Wheel menu ready', 22, '#8bf0cd', 'bold');
     const wheelText = {
@@ -110,7 +112,7 @@ async function gallery() {
     fs.writeFileSync(path.join(assets, 'gallery.json'), JSON.stringify(labels));
     const bank = new Pictures(assets);
     for (const [index, t] of themes.entries()) {
-        const state = { themes, index, active: 'christmas', enabled: true, glow: true, status: 'live', focus: 'apply',
+        const state = { themes, index, active: 'christmas', enabled: true, gaugeMode: 'both', status: 'live', focus: 'apply',
             wheelMenu:false, wheelStatus:'wheelDisabled' };
         const canvas = raster(draw(bank, state, 0).words(), bank);
         const png = canvas.toBuffer('image/png');

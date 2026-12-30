@@ -17,7 +17,7 @@ function paeth(a, b, c) {
     return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-function decode(buf) {
+function unpack(buf) {
     if (buf.length < 8 || buf.slice(0, 8).toString('hex') !== SIGNATURE) throw new Error('not a PNG');
     let off = 8, width = 0, height = 0, depth = 0, type = -1, interlace = 0;
     const idat = [];
@@ -55,6 +55,50 @@ function decode(buf) {
             px[dst + i] = v & 255;
         }
     }
+    return { width, height, type, ch, px, palette, alpha };
+}
+
+const CRC = new Int32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c;
+});
+function crc32(buf) {
+    let c = -1;
+    for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 255] ^ (c >>> 8);
+    return (c ^ -1) >>> 0;
+}
+function chunk(type, data) {
+    const len = Buffer.alloc(4), crc = Buffer.alloc(4), td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    len.writeUInt32BE(data.length, 0);
+    crc.writeUInt32BE(crc32(td), 0);
+    return Buffer.concat([len, td, crc]);
+}
+// Only the pixels covered by the sample hands or bars differ. Keep the
+// same 8-bit palette and apply those changes to the preview in RAM.
+function indexed(buf, changes) {
+    const img = unpack(buf);
+    if (img.type !== 3 || !img.palette || img.alpha || img.palette.length !== 768)
+        throw Error('expected opaque 256-colour preview');
+    if (changes) {
+        if (changes.length !== img.px.length) throw Error('wrong preview patch size');
+        for (let i = 0; i < changes.length; i++) img.px[i] ^= changes[i];
+    }
+    return img;
+}
+
+// RHMI needs a PNG file. Its original header, palette and dimensions stay
+// intact. A fast deflate is sufficient for this one temporary RAM file.
+function nativeVariant(buf, changes) {
+    const { width, height, px, palette } = indexed(buf, changes);
+    const rows = Buffer.alloc((width + 1) * height);
+    for (let y = 0; y < height; y++) px.copy(rows, y * (width + 1) + 1, y * width, (y + 1) * width);
+    return Buffer.concat([buf.slice(0, 33), chunk('PLTE', palette),
+        chunk('IDAT', zlib.deflateSync(rows, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function decode(buf, changes) {
+    const { width, height, ch, type, px, palette, alpha } = changes ? indexed(buf, changes) : unpack(buf);
     if (type === 3) {
         if (!palette || !palette.length || palette.length % 3) throw new Error('bad PNG palette');
         const colors = Buffer.alloc(palette.length / 3 * 4);
@@ -80,4 +124,4 @@ function decode(buf) {
     return { width, height, data: out };
 }
 
-module.exports = { decode };
+module.exports = { decode, indexed, nativeVariant, chunk };

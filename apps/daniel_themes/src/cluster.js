@@ -27,6 +27,7 @@ const zlib = require('zlib');
 const path = require('path');
 const EventEmitter = require('events');
 const { Bar } = require('./bars.js');
+const { MODES, aim, MARKER, markerPose, markerPixels } = require('./gauges.js');
 const { decode } = require('./png.js');
 const picker = require('./picker.js');
 const glyphs = require('./glyphs.js');
@@ -43,20 +44,6 @@ const LEVEL_MS = 50;           // fuel and oil only
  * come, the needles would jump. Shown values glide towards the newest
  * reading every tick, most of the way within about TAU_MS. */
 const TAU_MS = 90;
-
-/* Where the needle for value v points: angle (degrees clockwise from the
- * right, on screen) and length from the pivot. Between two numbers it aims
- * along the straight line joining them, which follows the scale's track. */
-function aim(scale, v) {
-    const p = scale.points, last = p.length - 1;
-    const val = Math.max(p[0][0], Math.min(p[last][0], typeof v === 'number' && isFinite(v) ? v : 0));
-    let i = 0;
-    while (i < last - 1 && val > p[i + 1][0]) i++;
-    const span = p[i + 1][0] - p[i][0], t = span ? (val - p[i][0]) / span : 0;
-    const x = p[i][1] + (p[i + 1][1] - p[i][1]) * t, y = p[i][2] + (p[i + 1][2] - p[i][2]) * t;
-    const dx = x - scale.pivot[0], dy = y - scale.pivot[1];
-    return { rotate: Math.atan2(dy, dx) * 180 / Math.PI, length: Math.max(0, Math.hypot(dx, dy) - (scale.margin || 0)) };
-}
 
 function litCount(band, v) {
     let a = 0, b = band.val.length;
@@ -106,7 +93,8 @@ class ClusterTheme extends EventEmitter {
         this.bars = {};
         this.levels = {};
         this.lastLevel = 0;
-        this.levelsShown = true;
+        this.gaugeMode = 'both';
+        this.pointerVisible = {};
         this.shown = false;
         this.data = {};
         this.sent = {};
@@ -271,7 +259,12 @@ class ClusterTheme extends EventEmitter {
             cr.pixels(this.refs[`level_${g}`], null, l.img);
         });
         ['speed', 'rpm'].forEach((g) => {
-            if (t[g].digital) return;
+            if (t[g].digital) {
+                const ref = this.refs['needle_' + g] = cr.image(Object.assign({}, base, MARKER,
+                    markerPose(t, g, 0), { z: 2, sampling: 'bilinear' }));
+                cr.pixels(ref, null, markerPixels(t.needle.color));
+                return;
+            }
             const pv = t[g].pivot, n = t.needle, hr = t.hubRadius;
             const ref = this.refs[`needle_${g}`] = cr.image(Object.assign({}, base, {
                 z: 2, x: pv[0] - n.pivotX, y: pv[1] - n.pivotY, w: this.needle.width, h: this.needle.height,
@@ -369,15 +362,37 @@ class ClusterTheme extends EventEmitter {
         this.pickerPixels = null;
     }
 
-    _drawBars() {
-        const live = this.levelsShown && this.glide;
-        if (this.bars.speed) this.bars.speed.update(this.cr, this.refs.plate, live ? live.speed : 0);
-        if (this.bars.rpm) this.bars.rpm.update(this.cr, this.refs.plate2, live ? live.rpm : 0);
+    setGaugeMode(mode) {
+        if (MODES.indexOf(mode) < 0 || mode === this.gaugeMode) return;
+        this.gaugeMode = mode;
+        // Apply in place, including a stationary car where no new sample
+        // is due. show() will use the same choice on the next fresh speed.
+        if (this.cr && this.shown) this._tick();
     }
 
-    levelsOn(on) {
-        this.levelsShown = !!on;
-        if (this.cr && this.shown) this._drawBars();
+    _drawGauge(key, value, known, plate) {
+        const bar = this.bars[key];
+        // Restore a pointer on just the affected side if its fill is missing.
+        const pointer = known && (this.gaugeMode !== 'fill' || !bar);
+        const ref = this.refs['needle_' + key];
+        if (pointer) {
+            if (this.theme[key].digital) {
+                const p = markerPose(this.theme, key, value), last = this.sent[key];
+                if (!last || p.x !== last.x || p.y !== last.y || Math.abs(p.rotate - last.rotate) >= MIN_DEG) {
+                    this.cr.set(ref, p);
+                    this.sent[key] = p;
+                }
+            } else this._needle(key, aim(this.theme[key], value));
+        }
+        if (bar) bar.update(this.cr, plate, known && this.gaugeMode !== 'needle' ? value : 0);
+        if (pointer !== this.pointerVisible[key]) {
+            // Set the current pose before reveal so a previously hidden
+            // hand can never flash at an old value or at its initial angle.
+            this.pointerVisible[key] = pointer;
+            this.cr.set(ref, { visible: pointer });
+            const hub = this.refs['hub_' + key];
+            if (hub) this.cr.set(hub, { visible: pointer });
+        }
     }
 
     show(on) {
@@ -385,8 +400,18 @@ class ClusterTheme extends EventEmitter {
         this.shown = on;
         if (!on) this.closePicker();
         this.log.info(on ? 'theme on the cluster' : 'theme off the cluster');
-        if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this.glide = null; this._tick(); }
-        Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (k !== 'needle_rpm' || this.rpmKnown) }));
+        if (on) {
+            this.sent = {};
+            this.pointerVisible = {};
+            this.lastText = this.lastLevel = 0;
+            this.glide = null;
+            this._tick();
+        }
+        Object.keys(this.refs).forEach((k) => {
+            // _drawGauge owns visibility for hands, markers and hubs.
+            if (on && (k.indexOf('needle_') === 0 || k.indexOf('hub_') === 0)) return;
+            this.cr.set(this.refs[k], { visible: on });
+        });
     }
 
     _tick() {
@@ -407,17 +432,8 @@ class ClusterTheme extends EventEmitter {
             if (want.rpm <= 0) g.rpm = 0;
             g.at = now;
         }
-        const spd = this.glide.speed, rpm = this.glide.rpm;
-        if (!t.speed.digital) this._needle('speed', aim(t.speed, spd));
-        if (!t.rpm.digital) {
-            const known = Number.isFinite(d.rpm);
-            if (known !== this.rpmKnown) {
-                this.rpmKnown = known;
-                this.cr.set(this.refs.needle_rpm, {visible: known});
-            }
-            if (known) this._needle('rpm', aim(t.rpm, rpm));
-        }
-        this._drawBars();
+        this._drawGauge('speed', this.glide.speed, Number.isFinite(d.speedKmh), this.refs.plate);
+        this._drawGauge('rpm', this.glide.rpm, Number.isFinite(d.rpm), this.refs.plate2);
         if (now - this.lastLevel >= LEVEL_MS) {
             this.lastLevel = now;
             if (this.levels.fuel) this._level('fuel', typeof d.fuelL === 'number' ? d.fuelL / (t.fuel.tankL || 60) : 0);

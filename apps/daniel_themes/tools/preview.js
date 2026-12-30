@@ -136,9 +136,10 @@ class Surface extends EventEmitter {
         return canvas;
     }
 }
-function sample(id, mph = 68, rpm = 3250, gear = 4) {
+function sample(id, mph = 68, rpm = 3250, gear = 4, mode = 'both') {
     const ct = new ClusterTheme(Surface, { assets, theme: id, logger: { info() {}, warn: console.warn } });
     ct.load();
+    ct.setGaugeMode(mode);
     ct.start();
     try {
         ct.update({ speedKmh: mph / 0.621371, rpm, gear, stage: 'D', fuelL: 38, rangeKm: 455, oilC: 99 });

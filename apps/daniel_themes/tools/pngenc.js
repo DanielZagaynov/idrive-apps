@@ -8,22 +8,7 @@
  */
 const zlib = require('zlib');
 
-const CRC = new Int32Array(256).map((_, n) => {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    return c;
-});
-function crc32(buf) {
-    let c = -1;
-    for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 255] ^ (c >>> 8);
-    return (c ^ -1) >>> 0;
-}
-function chunk(type, data) {
-    const len = Buffer.alloc(4), crc = Buffer.alloc(4), td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-    len.writeUInt32BE(data.length, 0);
-    crc.writeUInt32BE(crc32(td), 0);
-    return Buffer.concat([len, td, crc]);
-}
+const { chunk } = require('../src/png.js');
 function paeth(a, b, c) {
     const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
     return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;

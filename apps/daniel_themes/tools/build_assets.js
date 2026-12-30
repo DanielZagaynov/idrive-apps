@@ -14,6 +14,7 @@
  *   <theme>/hub_speed.png, hub_rpm.png   the artwork's hub caps, cut from the plate
  *   shared/             fonts, fuel and oil calibration and temperature pointers
  *   <theme>/{native,preview}.png  sample cluster previews for the HMI
+ *   <theme>/modes.bin      gauge choices for both centre previews
  *   gallery.json            pre-rendered type for the centre screen
  *   <theme>/bar_{speed,rpm}.bin    calibrated fill coordinates and stencils
  *   <theme>/theme.json      what src/cluster.js needs of the theme
@@ -454,6 +455,7 @@ async function main() {
     await require('./preview.js').previews();
     await require('./build_picker.js').buildPicker();
     await require('./gallery_preview.js').gallery();
+    await require('./build_modes.js').buildModes();
     const first = built.find(({t})=>t.id==='christmas').t;      // its "icon" (a square picture), else a corner of its render
     ffmpeg(['-i', path.join(APP, first.icon || first.render), '-vf', first.icon ? 'scale=140:140:flags=lanczos' : 'scale=1920:720:flags=lanczos,crop=420:420:40:110,scale=140:140:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', ICON]);
     built.forEach((b) => console.log(`${b.t.id}: plate from ${b.plateSrc}${b.plateIsRender ? '  (NOT a clean plate: the render, with its painted needles and numbers)' : ''}`));

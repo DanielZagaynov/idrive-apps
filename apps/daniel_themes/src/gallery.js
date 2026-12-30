@@ -5,8 +5,10 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { decode } = require('./png.js');
+const zlib = require('zlib');
+const { decode, nativeVariant } = require('./png.js');
 const picker = require('./picker.js');
+const { MODES } = require('./gauges.js');
 const { RenderClient, imageOp } = require('./mgu_render_client.js');
 
 const W = 1600,
@@ -59,6 +61,27 @@ class Frame {
     }
 }
 
+// Four compressed palette deltas replace four duplicate full previews.
+// A missing or stale optional patch falls back to the ordinary sample.
+function samplePicture(assets, id, mode, native, strict) {
+    const base = path.join(assets, id);
+    const buf = fs.readFileSync(path.join(base, native ? 'native.png' : 'preview.png'));
+    if (mode === 'needle' || mode === 'fill') {
+        try {
+            const pack = fs.readFileSync(path.join(base, 'modes.bin'));
+            const i = (mode === 'needle' ? 0 : 2) + (native ? 1 : 0);
+            if (pack.toString('ascii', 0, 4) !== 'MOD1') throw Error('bad preview patch');
+            const start = pack.readUInt32LE(4 + i * 4), end = pack.readUInt32LE(8 + i * 4);
+            if (start < 24 || start >= end || end > pack.length) throw Error('incomplete preview patch');
+            const changes = zlib.inflateSync(pack.slice(start, end));
+            return native ? nativeVariant(buf, changes) : decode(buf, changes);
+        } catch (e) {
+            if (strict) throw e;
+        }
+    }
+    return native ? buf : decode(buf);
+}
+
 class Pictures {
     constructor(assets) {
         this.assets = assets;
@@ -72,7 +95,10 @@ class Pictures {
         if (this.entries.has(key)) return this.entries.get(key);
         let img;
         if (key[0] === '~') img = picker.cached(this.assets,key.slice(1)).preview;
-        else if (key[0] === '@') img = decode(fs.readFileSync(path.join(this.assets,key.slice(1),'preview.png')));
+        else if (key[0] === '@') {
+            const parts = key.slice(1).split(':');
+            img = samplePicture(this.assets, parts[0], parts[1], false);
+        }
         else {
             if (!this.decoded.has(key)) this.decoded.set(key,decode(Buffer.from(this.labels[key],'base64')));
             img = this.decoded.get(key);
@@ -90,6 +116,27 @@ class Pictures {
             this.imageById.delete(img.imageId);
         });
     }
+}
+
+// Keep the original 280 px touch target and native focus order. The
+// graphic mirrors the two indicators and the three dots show the cycle.
+function gaugeButton(f, x, mode, color) {
+    const cx = x + 43, cy = 521, accent = packed(color, 255);
+    let last;
+    for (let i = 0; i <= 16; i++) {
+        const a = Math.PI * (1 + i / 16);
+        const p = [cx + 24 * Math.cos(a), cy + 24 * Math.sin(a)];
+        if (last) f.line(last[0], last[1], p[0], p[1], 6, mode !== 'needle' && i <= 12 ? accent : 0x4b6177ff);
+        last = p;
+    }
+    if (mode !== 'fill') {
+        f.line(cx, cy, cx + 13, cy - 13, 4, 0xf5faffff);
+        f.box(cx - 4, cy - 4, 8, 8, 4, 0xf5faffff);
+    }
+    const key = 'mode_' + mode;
+    f.text('gauges', x + 87 + f.bank.get('gauges').w / 2, 496);
+    f.text(key, x + 87 + f.bank.get(key).w / 2, 524);
+    MODES.forEach((m, i) => f.box(x + 252, 495 + 14 * i, 6, 6, 3, m === mode ? accent : 0x4b6177ff));
 }
 
 function draw(bank, state, offset) {
@@ -129,7 +176,8 @@ function draw(bank, state, offset) {
             h = (w * 3) / 8;
         f.box(cx - w / 2 - 3, 256 - h / 2 - 3, w + 6, h + 6, 19, packed(color, Math.round(35 + 148 * focus)));
         const small = (state.fast || i !== 0) && picker.cached(bank.assets, item.id);
-        f.pic((small ? '~' : '@') + item.id, cx, 256, w, h, 16);
+        const mode = !i && !small && state.gaugeMode && state.gaugeMode !== 'both' ? ':' + state.gaugeMode : '';
+        f.pic((small ? '~' : '@') + item.id + mode, cx, 256, w, h, 16);
         if (a > 0) f.box(cx - w / 2, 256 - h / 2, w, h, 16, packed('#030811', Math.round(110 * Math.min(1, a))));
     }
     if (Math.abs(offset) < 0.08) {
@@ -157,6 +205,8 @@ function draw(bank, state, offset) {
         f.box(b.x, 476, b.w, 72, 15, focused ? 0x192b3fff : 0x101d2bff);
         if (apply) {
             f.text(selected && state.status !== 'failed' ? (state.enabled ? 'current' : 'enable') : 'apply', b.x + b.w/2, 512);
+        } else if (b.name === 'glow') {
+            gaugeButton(f, b.x, state.gaugeMode || 'both', color);
         } else {
             f.text(b.name, b.x + (b.w - 90)/2, 512);
             f.box(b.x + b.w - 99, 494, 70, 36, 18, on ? packed(color, 255) : 0x445363ff);
@@ -413,9 +463,10 @@ class NativePreview {
                 }
             });
     }
-    show(id, force) {
-        if (!force && id === this.id) return;
+    show(id, mode) {
+        if (id === this.id && mode === this.mode) return;
         this.id = id;
+        this.mode = mode;
         const serial = ++this.serial;
         this.pending = this.pending
             .then(() => {
@@ -427,7 +478,7 @@ class NativePreview {
                 }
                 const file = path.join(this.folder, serial + '.png'),
                     old = this.current;
-                fs.writeFileSync(file, fs.readFileSync(path.join(this.assets, id, 'native.png')));
+                fs.writeFileSync(file, samplePicture(this.assets, id, mode, true));
                 fs.chmodSync(file, 0o644);
                 return Promise.resolve()
                     .then(() => this.rhmi.getResourceBundle().createResourceHandles([file]))
@@ -462,4 +513,4 @@ class NativePreview {
             });
     }
 }
-module.exports = { Gallery, NativePreview, Pictures, draw, wrap, W, H };
+module.exports = { Gallery, NativePreview, Pictures, samplePicture, draw, wrap, W, H };

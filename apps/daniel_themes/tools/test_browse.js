@@ -9,7 +9,7 @@ const { Pictures, draw } = require('../src/gallery.js');
 const picker = require('../src/picker.js');
 const assets = path.join(__dirname,'../package/assets');
 const list = require('../package/assets/themes.json').themes;
-const state = {themes:list,index:0,active:'christmas',status:'live',enabled:true,glow:true,
+const state = {themes:list,index:0,active:'christmas',status:'live',enabled:true,gaugeMode:'both',
     wheelStatus:'wheel',fast:true,focus:'apply'};
 const originals = list.map((t,i)=>picker.picture(assets,list,i,state.active));
 function run(cached) {

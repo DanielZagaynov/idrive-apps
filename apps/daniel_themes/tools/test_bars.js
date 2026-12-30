@@ -197,9 +197,12 @@ function testLoss() {
         ct.update({ speedKmh: 100, rpm: 4100, stage: 'D', gear: 4 });
         ct.show(true);
         assert(ct.shown && ct.bars.rpm.count && ct.readouts.speed.text === '62');
-        ct.levelsOn(false);
+        ct.setGaugeMode('fill');
+        assert(ct.cr.layers[ct.refs.needle_speed - 1].visible, 'missing bar should keep speed needle');
+        assert(!ct.cr.layers[ct.refs.needle_rpm - 1].visible && ct.bars.rpm.count, 'intact RPM ignored fill only');
+        ct.setGaugeMode('needle');
         assert.strictEqual(ct.bars.rpm.count, 0);
-        ct.levelsOn(true);
+        ct.setGaugeMode('both');
         assert(ct.bars.rpm.count, 'did not restore live reading');
         ct.update({ speedKmh: 0, stage: 'P', rpm: NaN });
         ct.lastText = 0;

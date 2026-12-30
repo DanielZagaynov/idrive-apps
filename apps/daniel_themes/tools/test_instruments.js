@@ -115,7 +115,7 @@ function checkTheme(th) {
         const before = Buffer.from(temp.img);
         set(59, 45);
         assert(!before.equals(temp.img), 'Temperature pixels unchanged');
-        ct.levelsOn(false);
+        ct.setGaugeMode('needle');
         for (const k of ['fuel', 'temp']) assert(ct.cr.layers[ct.refs['level_' + k] - 1].visible);
         ct.update({ speedKmh: 0 });
         ct.lastText = ct.lastLevel = 0;

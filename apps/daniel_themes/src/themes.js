@@ -4,7 +4,7 @@
  * live needles and readouts: speed, rpm and gear from the car
  * (src/car.js), drawn through cluster-render (src/cluster.js). Starts with
  * the head unit (mguAppStartType autostart); its tile opens one page to
- * browse sample previews, apply a theme, and toggle the overlay and gauge fill.
+ * browse sample previews, apply a theme, and choose the gauge style.
  *
  * The rule that keeps it safe: the theme is on the cluster only while the
  * car's speed is known and fresh (read within 2.5 s). Without it (no
@@ -22,6 +22,7 @@ const logging = require('oap-sdk/src/logging/logging');
 const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
 const { ClusterRender } = require('./cluster_render_client.js');
 const { ClusterTheme, findAssets } = require('./cluster.js');
+const { LABELS, savedMode, nextMode } = require('./gauges.js');
 const { Gallery, NativePreview, wrap } = require('./gallery.js');
 const { Car } = require('./car.js');
 const { Wheel, warm, warmList, cool } = require('./picker.js');
@@ -67,10 +68,10 @@ function isTrue(raw) {
 function readSettings() {
     try {
         const s = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
-        return { enabled: s.enabled !== false, glow: s.glow !== false, wheelMenu: s.wheelMenu === true,
+        return { enabled: s.enabled !== false, gaugeMode: savedMode(s), wheelMenu: s.wheelMenu === true,
             theme: typeof s.theme === 'string' ? s.theme : 'christmas' };
     } catch (e) {
-        return { enabled: true, glow: true, wheelMenu: false, theme: 'christmas' };
+        return { enabled: true, gaugeMode: 'both', wheelMenu: false, theme: 'christmas' };
     }
 }
 
@@ -99,7 +100,8 @@ function writeSettings(s) {
         fs.mkdirSync(DATA_DIR);
     } catch (e) { /* there already */ }
     try {
-        fs.writeFileSync(SETTINGS, JSON.stringify(s));
+        // Keep the legacy switch accurate for a rollback to older versions.
+        fs.writeFileSync(SETTINGS, JSON.stringify(Object.assign({}, s, { glow: s.gaugeMode !== 'needle' })));
     } catch (e) {
         logger.warn(`settings not saved: ${e.message}`);
     }
@@ -215,7 +217,7 @@ class Themes extends OnlineApp {
         theme.loadAsync()
             .then(() => {
                 if (theme !== this._loading || this._stopping) return;
-                theme.levelsOn(this._settings.glow);
+                theme.setGaugeMode(this._settings.gaugeMode);
                 theme.on('renderer', (s) => {
                     if (theme !== this._theme) return;
                     this._renderer = s;
@@ -439,7 +441,7 @@ class Themes extends OnlineApp {
         else if (this._loading) status = 'loading';
         else if (this._renderer === 'ready' && this._shouldShow() && this._target === 'shown') status = 'live';
         return { themes:this._themes, index:this._index, active:this._settings.theme, status,
-            enabled:this._settings.enabled, glow:this._settings.glow, wheelMenu:this._settings.wheelMenu,
+            enabled:this._settings.enabled, gaugeMode:this._settings.gaugeMode, wheelMenu:this._settings.wheelMenu,
             wheelStatus:this._wheelStatus() };
     }
 
@@ -465,8 +467,9 @@ class Themes extends OnlineApp {
             if (!this._settings.wheelMenu) this._wheel.release();
             else this._wheel.failed = null;
         } else if (action === 'glow') {
-            this._settings.glow = !this._settings.glow;
-            if (this._theme) this._theme.levelsOn(this._settings.glow);
+            // Keep the existing native component ID so a cached ID7 page still works.
+            this._settings.gaugeMode = nextMode(this._settings.gaugeMode);
+            if (this._theme) this._theme.setGaugeMode(this._settings.gaugeMode);
         } else return;
         writeSettings(this._settings);
         this._applyGate();
@@ -826,7 +829,7 @@ class Themes extends OnlineApp {
         if (!step) {
             this._write(C.status, 'Text', status);
             this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
-            this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn gauge fill off' : 'Turn gauge fill on');
+            this._write(C.glow, BUTTON_CELL, 'Gauges  /  ' + LABELS[this._settings.gaugeMode]);
         }
         const t = this._themes[this._index], n = this._themes.length;
         if (!t) return;
@@ -836,7 +839,7 @@ class Themes extends OnlineApp {
         this._write(C.previous, BUTTON_CELL, '<   ' + this._themes[wrap(this._index-1,n)].name);
         this._write(C.next, BUTTON_CELL, '>   ' + this._themes[wrap(this._index+1,n)].name);
         if (this._gallery && this._gallery.shown) this._gallery.paint(step);
-        else if (this._visible && this._pageVisible && this._preview) this._preview.show(t.id);
+        else if (this._visible && this._pageVisible && this._preview) this._preview.show(t.id, this._settings.gaugeMode);
     }
 
     _write(name, cell, text) {
