@@ -294,7 +294,7 @@ async function run() {
     expect('crosstownStatus', 'Text', 'Gas actual: invalid 4095 / 2 msgs');
     expect('crosstownState', 'Text', 'Gas qualifier: INVALID');
     expect('crosstownWheel', 'Text', 'DSC brake: 0 / 0 changes / 2 msgs');
-    expect('crosstownGas', 'Text', 'A4A brake: B / 1 change / 2 msgs');
+    expect('crosstownGas', 'Text', 'A4A read: 0 / msg A > B');
     expect('crosstownReadings', 'Text', 'More pedal data');
     sinks.gas(1200);
     sinks.brakeDsc(1);
@@ -382,7 +382,7 @@ async function run() {
     assert.strictEqual(cancelled, 2);
     expect('crosstownStatus', 'Text', 'Gas actual: no packets');
     expect('crosstownWheel', 'Text', 'DSC brake: no packets');
-    expect('crosstownGas', 'Text', 'A4A brake: no packets');
+    expect('crosstownGas', 'Text', 'A4A read: 0 / no msgs');
     press('crosstownReset');
     await settle();
     let sourceScans = 0;
@@ -400,8 +400,8 @@ async function run() {
     press('crosstownSources', true);
     await settle();
     page('Simulated pedal definitions');
-    expect('crosstownStatus', 'Text', 'Gas: read + notify');
-    expect('crosstownState', 'Text', 'DSC brake: notify only');
+    expect('crosstownStatus', 'Text', 'DSC brake: notify only');
+    expect('crosstownState', 'Text', 'Gas: read + notify');
     expect('crosstownWheel', 'Text', 'A4A brake: field missing');
     expect('crosstownGas', 'Text', 'DSC code 7: EXAMPLE');
     expect('crosstownSources', 'Text', 'Back to overview');
@@ -422,6 +422,7 @@ async function run() {
     sinks.brakeDsc(7);
     press('crosstownReadings');
     await settle();
+    expect('crosstownStatus', 'Text', 'Gas actual: no packets / read + notify');
     expect('crosstownState', 'Text', 'DSC recent: 7 > 9 > 7');
     press('crosstownReset');
     await settle();

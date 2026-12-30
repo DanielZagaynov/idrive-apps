@@ -1,22 +1,26 @@
-# Crosstown Inputs 0.1.7
+# Crosstown Inputs 0.1.8
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
 
 ## Pedal readings
 
+For a single photo covering both access and readings, choose **Check pedal sources** first. After the lookup finishes, select **Pedal readings**. The first line includes the gas access mode when it fits. Otherwise look on the second page.
+
 With the vehicle secured in Park, parking brake applied, drive-ready and engine off, leave both pedals untouched. Open **Crosstown Inputs**, wait 5 to 10 seconds, then select **Pedal readings**. One photo of the first screen is enough for a baseline. **More pedal data** shows details from that same instant. Select **Back to overview** and **Pedal readings** again to refresh. There is no need to run the name search again.
 
-The first screen shows the actual accelerator angle in raw counts, its raw qualifier and two subscriptions to the driver braking status. **DSC brake** reads the stabilization management message. **A4A brake** reads the infotainment message. Both may relay the same source. **Msgs** counts received messages, even repeated or invalid ones. **Changes** counts differences between consecutive readable statuses, including any changes in validity. Neither count indicates pedal travel, pressure or how many times someone pressed a pedal.
+The first screen shows the actual accelerator angle in raw counts, its raw qualifier and two sources of driver braking status. **DSC brake** uses the stabilization management message. **A4A read** shows the reply to a single request for the infotainment field, alongside the last notification if available. Both may relay the same source. **Msgs** counts received notifications, even repeated or invalid ones. **Changes** counts differences between consecutive readable statuses, including any changes in validity. Neither count indicates pedal travel, pressure or how many times someone pressed a pedal.
+
+Opening **Pedal readings** requests a snapshot only once. A reply may contain a cached value. It never increments the notification counters or changes the vehicle-state checks. The display waits up to 1.5 seconds. A timeout, failed request or missing member is reported separately. A request that is still outstanding prevents another request to that field. Switching pages or leaving the app discards late results.
 
 **No packets** means no notification has arrived since opening or resetting. **No member** means the notification lacked the expected field. An invalid gas reading such as 4095 is never treated as zero. **Old** means the last message was at least 2.5 seconds old at capture or the clock moved backwards. A raw count within 0 to 4000 still needs a meaningful qualifier and independent confirmation. The virtual value, gradient and message counter on the second screen are raw context only.
 
 The snapshot requires recent zero speed and engine off and refuses known conflicting vehicle states. A missing RPM or parking brake reading still blocks the live overview. This tool cannot confirm that the vehicle is secure. No pedal is mapped to gameplay.
 
-**DSC recent** shows up to six consecutive status changes in order, oldest to newest, including the starting code when it fits. Repeated messages do not fill the list. A missing or unreadable value breaks the sequence. This line replaces the empty qualifier when gas has no packets. When gas is present and DSC changes, look on **More pedal data**. The sequence is cleared by reset or leaving the app.
+**DSC recent** shows up to six successive distinct status values, oldest to newest. Repeated messages do not fill the list. A missing or unreadable value breaks the sequence. This line replaces the empty qualifier when gas has no packets. When gas is present and DSC changes, look on **More pedal data**. A4A notification changes appear after **msg** in the A4A row. Both histories clear on reset or leaving the app.
 
 ## Check pedal sources
 
-Select **Check pedal sources** with the same parked conditions and leave the pedals untouched. This reads the local interface definitions for the three fields in the pedal snapshot. **Notify only** means the catalog lists notifications without a separate read operation. **Read + notify** means both are declared. The tester still only subscribes to pedal notifications. A declared read operation does not establish that a current value is available.
+Select **Check pedal sources** with the same parked conditions and leave the pedals untouched. This reads the local interface definitions for the three fields in the pedal snapshot. **Notify only** means the catalog lists notifications without a separate read operation. **Read + notify** means both are declared. A declared read operation does not establish that a current value is available. The gas row is second so it stays visible when the menu scrolls.
 
 The last row looks for an explicit label for the received DSC code in the exact member definition or its referenced type. **No confirmed label** means the lookup could not establish an unambiguous label. The tester never guesses from numeric order. This check stores just the small definitions in memory and does not retain any vehicle samples when the app is hidden. Choose **Back to overview** and reopen the check to compare a new snapshot with the cached definitions.
 
@@ -72,6 +76,7 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
     node tools/test_pedals.js
     node tools/test_readings.js
     node tools/test_sources.js
+    node tools/test_snapshot.js
     node tools/test_torque.js
     node tools/sim.js
     node tools/soak.js

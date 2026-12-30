@@ -24,7 +24,7 @@ const fields = {
     'de.bmw.chassis.VehicleStabilizationManagement': {
         StabilizationManagement: ['brakeDsc', 'statusBrakingDriver']
     },
-    'de.bmw.infotainment.vehicle.A4A': { statusA4AFDRControl: ['brakeA4A', 'statusBrakingDriver'] }
+    'de.bmw.infotainment.vehicle.A4A': { statusA4AFDRControl: ['brakeA4A', 'statusBrakingDriver', 'snapshot'] }
 };
 const enums = {
     stage: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' },
@@ -288,6 +288,8 @@ class Observer {
         this.monitor = monitor;
         this.generation = 0;
         this.readers = [];
+        this.snapshotFields = Object.create(null);
+        this.inFlight = Object.create(null);
     }
     open() {
         if (this.active) return;
@@ -301,6 +303,7 @@ class Observer {
     }
     close() {
         this.active = false;
+        this.cancelSnapshot();
         this.generation++;
         clearInterval(this.timer);
         this.monitor.reset();
@@ -358,7 +361,11 @@ class Observer {
                                 links[spec[0]] = 'subscribe error';
                             });
                     }
-                    if (!spec[2] || typeof a.getValue !== 'function') return;
+                    if (spec[2] === 'snapshot') {
+                        this.snapshotFields[spec[0]] = a;
+                        return;
+                    }
+                    if (spec[2] !== true || typeof a.getValue !== 'function') return;
                     const read = () => {
                         if (busy || !this.active) return;
                         busy = true;
@@ -381,6 +388,54 @@ class Observer {
                 })
             )
             .catch(() => mark('unavailable'));
+    }
+    cancelSnapshot() {
+        clearTimeout(this.deadline);
+        this.current = null;
+    }
+    // Diagnostic replies stay separate from subscription counters, safety
+    // checks and input history. The once-per-second poller never runs these.
+    takeSnapshot(done, timeout = 1500) {
+        this.cancelSnapshot();
+        const m = this.monitor;
+        if (!this.active || !m.canInspectPedals()) return done([]);
+        const current = (this.current = {});
+        const keys = Object.keys(this.snapshotFields);
+        let left = keys.length;
+        const finish = () => {
+            if (this.current !== current) return;
+            this.cancelSnapshot();
+            done(this.active && m.canInspectPedals() ? m.pedals.pages(m, current) : []);
+        };
+        if (!left) return finish();
+        const at = m.now();
+        this.deadline = setTimeout(finish, timeout);
+        for (const key of keys) {
+            const field = this.snapshotFields[key];
+            current[key] = { error: 'timeout' };
+            const complete = (result) => {
+                if (this.current !== current) return;
+                const age = m.now() - at;
+                if (age >= 0 && age < timeout) current[key] = result;
+                if (!--left) finish();
+            };
+            if (typeof field.getValue !== 'function' || this.inFlight[key]) {
+                complete({ error: this.inFlight[key] ? 'busy' : 'unavailable' });
+                continue;
+            }
+            this.inFlight[key] = true;
+            const settle = (result) => {
+                this.inFlight[key] = false;
+                complete(result);
+            };
+            Promise.resolve()
+                .then(() => {
+                    if (this.current !== current || !this.active || !m.canInspectPedals()) return;
+                    return field.getValue();
+                })
+                .then((v) => m.pedals.report(key, v))
+                .then(settle, () => settle({ error: 'failed' }));
+        }
     }
     poll() {
         this.readers.forEach((read) => read());

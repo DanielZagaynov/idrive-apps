@@ -7,8 +7,9 @@ const brakeSources = [
     ['de.bmw.infotainment.vehicle.A4A', 'statusA4AFDRControl', 'brakeA4A']
 ];
 for (const [iface, field, key] of brakeSources) {
-    assert.deepStrictEqual(proxies[iface], { instances: ['1'], attributes: { [field]: 's' } });
-    assert.deepStrictEqual(fields[iface][field], [key, 'statusBrakingDriver']);
+    const once = key === 'brakeA4A';
+    assert.deepStrictEqual(proxies[iface], { instances: ['1'], attributes: { [field]: once ? 'rs' : 's' } });
+    assert.deepStrictEqual(fields[iface][field], [key, 'statusBrakingDriver'].concat(once ? ['snapshot'] : []));
 }
 assert.deepStrictEqual(proxies['de.bmw.powertrain.AcceleratorPedal'].attributes, { AngleAcceleratorPedal: 's' });
 let now = 10000;

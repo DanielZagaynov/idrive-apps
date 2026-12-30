@@ -20,6 +20,11 @@ function read(record, key) {
 function age(sample, now) {
     return now < sample.t || now - sample.t >= 2500 ? ' (old)' : '';
 }
+function sequence(sample, width) {
+    const values = sample ? sample.recent.map(show) : [];
+    while (values.length > 1 && values.join(' > ').length > width) values.shift();
+    return values.join(' > ');
+}
 // Put the packet count on the first screen when it fits. The second screen
 // always has the totals, even when the SDK reports a long enum name.
 function withCount(line, count) {
@@ -59,7 +64,11 @@ class PedalReadings {
         s.packets++;
         s.t = this.now();
     }
-    pages(monitor) {
+    report(key, record) {
+        if (key === 'brakeA4A') return { value: show(read(record, 'statusBrakingDriver')) };
+        return { error: 'unavailable' };
+    }
+    pages(monitor, replies = {}) {
         const now = this.now();
         const link = (key) => monitor.connections[key] || 'waiting';
         const brake = (name, key) => {
@@ -86,9 +95,8 @@ class PedalReadings {
                 ? gas.low + ' to ' + gas.high + ' / ' + gas.count + ' in range'
                 : 'no in-range samples';
         const dsc = this.brakeDsc;
-        const recent = dsc ? dsc.recent.map(show) : [];
-        while (recent.length > 1 && recent.join(' > ').length > 45) recent.shift();
-        const history = recent.length ? 'DSC recent: ' + recent.join(' > ') : '';
+        const recent = sequence(dsc, 45);
+        const history = recent ? 'DSC recent: ' + recent : '';
         const pages = [
             [
                 gas ? withCount('Gas actual: ' + angle, gas.count + (gas.rejected || 0)) : 'Gas actual: ' + angle,
@@ -107,6 +115,14 @@ class PedalReadings {
             ]
         ];
         if (history && gas && dsc.changes > 0) pages[1][3] = history;
+        if (replies.brakeA4A) {
+            const reply = replies.brakeA4A;
+            const last = this.brakeA4A;
+            const msg = last
+                ? ' / msg ' + (sequence(last, 25) || show(last.value)) + age(last, now)
+                : ' / no msgs';
+            pages[0][3] = ('A4A read: ' + (reply.error || reply.value) + msg).slice(0, 60);
+        }
         return pages;
     }
 }

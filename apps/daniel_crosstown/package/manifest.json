@@ -172,7 +172,7 @@
         "1"
       ],
       "attributes": {
-        "statusA4AFDRControl": "s"
+        "statusA4AFDRControl": "rs"
       }
     },
     "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {

@@ -83,12 +83,31 @@ class Crosstown extends OnlineApp {
         });
         this._bind(C.readings, () => {
             if (this._readings) {
+                this._observer.cancelSnapshot();
                 this._readings.shift();
                 if (!this._readings.length) this._readings = null;
             } else {
                 this._endPedals();
                 this._inputs = this._detail = this._signals = this._torque = null;
-                this._readings = this._monitor.canInspectPedals() ? this._monitor.pedals.pages(this._monitor) : [];
+                this._readings = [
+                    ['Reading pedal snapshot', 'Waiting for a reply', 'Leave pedals untouched', 'Read only']
+                ];
+                this._observer.takeSnapshot((pages) => {
+                    if (!this._visible || this._stopping) return;
+                    // A focused second button scrolls the top row off ID7.
+                    // Bring the cached gas capability onto the first screen.
+                    if (pages.length && this._sourceCache) {
+                        const mode = this._sourceCache.sources.gas.access || 'field missing';
+                        const combined = pages[0][0] + ' / ' + mode;
+                        if (combined.length <= 58) pages[0][0] = combined;
+                        else pages[1][0] = 'Gas access: ' + mode + ' / ' + pages[1][0].slice(5);
+                    }
+                    this._readings = pages;
+                    this._render(false);
+                });
+                // The regular tick shows the waiting message only for a slow
+                // response. A quick result can go straight to the screen.
+                return;
             }
             this._render(false);
         });
@@ -136,6 +155,7 @@ class Crosstown extends OnlineApp {
         });
         this._bind(C.pedals, () => {
             if (this._sourceCheck) this._endPedals();
+            this._observer.cancelSnapshot();
             this._readings = null;
             if (this._pedalPages) {
                 this._pedalPages.shift();
@@ -363,6 +383,7 @@ class Crosstown extends OnlineApp {
     }
 
     _endPedals() {
+        this._observer.cancelSnapshot();
         this._sourceSnapshot = false;
         this._sourceCheck = false;
         this._readings = null;
@@ -373,6 +394,7 @@ class Crosstown extends OnlineApp {
     _render(force) {
         if (!this._visible || this._stopping) return;
         if (this._readings && (!this._readings.length || !this._monitor.canInspectPedals())) {
+            this._observer.cancelSnapshot();
             this._readings = [
                 [
                     'Pedal readings unavailable',
@@ -410,7 +432,7 @@ class Crosstown extends OnlineApp {
         );
         if (rows[3] === 'No game or cluster output') {
             // A changing process ID distinguishes a relaunch from a hidden screen.
-            rows[3] = 'Inputs 0.1.7  |  Session ' + process.pid;
+            rows[3] = 'Inputs 0.1.8  |  Session ' + process.pid;
         }
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',

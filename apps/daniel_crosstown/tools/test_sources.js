@@ -51,8 +51,8 @@ for (const data of [
     for (const n of [1, 2, 5, 31, 251, 16384]) {
         const s = simulate(data, n);
         assert.deepStrictEqual(s.page({ value: 7 }), [
-            'Gas: read + notify / UInt16',
             'DSC brake: notify only / ExampleCodes',
+            'Gas: read + notify / UInt16',
             'A4A brake: read + notify / UInt8',
             'DSC code 7: EXAMPLE_A'
         ]);
@@ -88,7 +88,7 @@ assert.strictEqual(large.labels.size, 2);
 assert.strictEqual(large.page({ value: 9 })[3], 'DSC code 9: EXAMPLE_B');
 const emptyGetter = JSON.parse(JSON.stringify(interfaces));
 emptyGetter['de.bmw.powertrain.AcceleratorPedal'].fields.AngleAcceleratorPedal.getter = { id: 0 };
-assert(simulate({ interfaces: emptyGetter, datatypes }, 9).page(null)[0].includes('getter id 0'));
+assert(simulate({ interfaces: emptyGetter, datatypes }, 9).page(null)[1].includes('getter id 0'));
 const simple = Object.assign({}, datatypes, {
     DSC: { members: [{ name: 'statusBrakingDriver', dataRef: 'UInt8' }] }
 });

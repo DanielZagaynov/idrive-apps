@@ -107,8 +107,8 @@ class PedalSources {
         const n = sample ? code(sample.value) : null;
         const label = this.labels.get(n);
         return [
-            line('Gas', 'gas'),
             line('DSC brake', 'brakeDsc'),
+            line('Gas', 'gas'),
             line('A4A brake', 'brakeA4A'),
             this.limit
                 ? 'Partial lookup: record too large'
