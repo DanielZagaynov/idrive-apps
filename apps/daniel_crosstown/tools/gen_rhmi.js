@@ -41,6 +41,7 @@ const STATES = [
         label(21, 'crosstownState', 'Waiting for vehicle data'),
         label(22, 'crosstownWheel', 'Wheel angle: waiting'),
         label(23, 'crosstownGas', 'Accelerator: waiting'),
+        button(27, 'crosstownInputs', 'Wheel and pedals'),
         button(26, 'crosstownTorque', 'Check steering torque'),
         button(24, 'crosstownMore', 'Signal snapshot'),
         button(25, 'crosstownReset', 'Reset sample counts')

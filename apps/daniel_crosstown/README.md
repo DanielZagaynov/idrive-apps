@@ -1,10 +1,18 @@
-# Crosstown Inputs 0.1.3
+# Crosstown Inputs 0.1.4
 
 Optional iDrive 7 signal monitor for the center display. This build checks whether the head unit receives the data a parked game would need. It contains no game, cluster layer, remote control, diagnostic requests or vehicle commands. It never saves samples to disk or sends them off the head unit.
 
+## Wheel and pedals
+
+With the vehicle parked, parking brake applied, drive-ready off and engine off, keep the wheel, paddles and pedals still. Roll the right-hand steering-wheel thumbwheel one notch each way. Factory functions remain enabled. Use the iDrive controller to choose **Wheel and pedals**, then **Pedal details**. If the factory menu opens, let it close. The app resets its observations when hidden.
+
+The first screen counts right roller steps in each direction, roller clicks and steering menu presses using the [ID7 wheel reference](https://github.com/cauliflowermossgrape/idrive7-apps/blob/0a5f8bb27199cd17b13198de098e7e539512096f/kit/runtime/wheel.js). The three new subscriptions receive notifications only. Nothing suppresses or remaps normal controls. Counts describe the received messages and can include repeats.
+
+The pedal page reports accepted accelerator samples, raw range and rejected samples. Invalid data does not count as a released pedal. There is no verified foot brake or paddle feed. The tester looks for explicit names in the messages it already receives, including one level of nested fields. **No named input** means no candidate was observed in that subset. **Next signal** shows any unverified name and its change count. Gear changes, parking brake state and deceleration are never substitutes for a physical press. No gameplay is enabled.
+
 ## Stability check
 
-Version 0.1.3 moves the full catalog lookup to the desktop tool, keeps a fixed rolling buffer for input timings, and limits the HMI to one outstanding write per component. It handles app status readiness and visibility changes. No extra permissions or higher process limits are needed.
+Version 0.1.3 moved the full catalog lookup to the desktop tool, keeps a fixed rolling buffer for input timings, and limits the HMI to one outstanding write per component. It handles app status readiness and visibility changes. No extra permissions or higher process limits are needed.
 
 When live inputs are hidden, the overview includes a session number (the app process ID). If iDrive unexpectedly returns to its menu, compare the number on the next launch. A different number indicates a new process. A matching number suggests the original process survived. This does not identify why iDrive left the screen.
 
@@ -34,6 +42,7 @@ The overview shows live signed wheel angle counts and accelerator counts only wh
 Run these commands in this folder. The simulator uses an SDK stand-in. Hardware behavior still needs verification.
 
     node tools/test.js
+    node tools/test_controls.js
     node tools/test_torque.js
     node tools/sim.js
     node tools/soak.js
@@ -42,5 +51,6 @@ Run these commands in this folder. The simulator uses an SDK stand-in. Hardware 
 Optional desktop check for an existing local file
 
     node tools/catalog.js <path-to-someip-interfaces.json>
+    node tools/controls_catalog.js <path-to-someip-interfaces.json>
 
 The repository catalog builds the source on the head unit using its own SDK. The generated source archive and all SDK files stay outside Git.

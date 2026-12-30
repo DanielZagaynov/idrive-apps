@@ -11,6 +11,7 @@ const C = {
     state: 'crosstownState',
     wheel: 'crosstownWheel',
     gas: 'crosstownGas',
+    inputs: 'crosstownInputs',
     torque: 'crosstownTorque',
     more: 'crosstownMore',
     reset: 'crosstownReset'
@@ -53,6 +54,7 @@ class Crosstown extends OnlineApp {
             clearTimeout(this._hideTimer);
             clearInterval(this._tick);
             this._torque = null;
+            this._inputs = null;
             this._observer.close();
             Promise.resolve()
                 .then(() => this.destroyBundles())
@@ -73,7 +75,19 @@ class Crosstown extends OnlineApp {
             this._components[name] = rhmi.getByName(name);
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
+        this._bind(C.inputs, () => {
+            this._detail = null;
+            this._signals = null;
+            this._torque = null;
+            if (!this._inputs) this._inputs = this._monitor.controls.pages(this._monitor);
+            else {
+                this._inputs.shift();
+                if (!this._inputs.length) this._inputs = null;
+            }
+            this._render(false);
+        });
         this._bind(C.torque, () => {
+            this._inputs = null;
             this._detail = null;
             this._signals = null;
             if (this._torque) this._torque = null;
@@ -87,6 +101,7 @@ class Crosstown extends OnlineApp {
             this._render(false);
         });
         this._bind(C.more, () => {
+            this._inputs = null;
             this._torque = null;
             if (!this._detail) {
                 this._detail = this._monitor.inputSnapshot();
@@ -98,6 +113,7 @@ class Crosstown extends OnlineApp {
             this._render(true);
         });
         this._bind(C.reset, () => {
+            this._inputs = null;
             this._torque = null;
             this._monitor.clearCounts();
             this._detail = null;
@@ -194,6 +210,7 @@ class Crosstown extends OnlineApp {
         } else {
             clearInterval(this._tick);
             this._torque = null;
+            this._inputs = null;
             this._observer.close();
             this._detail = false;
             this._signals = null;
@@ -252,17 +269,24 @@ class Crosstown extends OnlineApp {
 
     _render(force) {
         if (!this._visible || this._stopping) return;
-        const rows = this._monitor.rows(this._torque || this._detail);
+        const rows = this._monitor.rows(this._inputs ? this._inputs[0] : this._torque || this._detail);
         if (rows[3] === 'No game or cluster output') {
             // A changing process ID distinguishes a relaunch from a hidden screen.
-            rows[3] = 'Inputs 0.1.3  |  Session ' + process.pid;
+            rows[3] = 'Inputs 0.1.4  |  Session ' + process.pid;
         }
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
             'Reset sample counts',
-            this._torque ? 'Back to overview' : 'Check steering torque'
+            this._torque ? 'Back to overview' : 'Check steering torque',
+            this._inputs
+                ? this._inputs.length > 1
+                    ? this._inputs[0][0].startsWith('Right roller')
+                        ? 'Pedal details'
+                        : 'Next signal'
+                    : 'Back to overview'
+                : 'Wheel and pedals'
         );
-        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque].forEach((id, i) => {
+        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque, C.inputs].forEach((id, i) => {
             const comp = this._components[id],
                 line = rows[i];
             if (force) delete this._sent[id];

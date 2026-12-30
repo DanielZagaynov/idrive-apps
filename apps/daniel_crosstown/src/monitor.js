@@ -1,7 +1,9 @@
 'use strict';
 // Pure input observer. No vehicle commands, diagnostics, networking or storage.
 const { candidate } = require('./torque.js');
+const { Controls, wheel, wheelFields } = require('./controls.js');
 const fields = {
+    [wheel]: wheelFields,
     'de.bmw.infotainment.vehicle.Vehicle2': { statusCarSpeed2: ['speed', 'speedVehicleCentreOfGravity', true] },
     'de.bmw.infotainment.vehicle.CDS': {
         statusEngineSpeed2: ['rpm', 'actualValueRPMEngineCrankshaft', true],
@@ -66,10 +68,12 @@ function decode(key, x) {
 class Monitor {
     constructor(now) {
         this.now = now || Date.now;
+        this.controls = new Controls();
         this.connections = Object.create(null);
         this.reset();
     }
     reset() {
+        this.controls.reset();
         this.passive = null;
         this.names = Object.create(null);
         this.samples = Object.create(null);
@@ -103,6 +107,7 @@ class Monitor {
             : null;
     }
     clearCounts() {
+        this.controls.reset();
         this.passive = null;
         ['angle', 'alternate', 'gas'].forEach((k) => {
             delete this.samples[k];
@@ -304,6 +309,8 @@ class Observer {
                         if (!this.active) return;
                         revision++;
                         try {
+                            this.monitor.controls.accept(spec[0], v, spec[1]);
+                            if (name === wheel) return;
                             if (spec[0] === 'angle' || spec[0] === 'alternate')
                                 this.monitor.observeSteering(spec[0], v);
                             this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);

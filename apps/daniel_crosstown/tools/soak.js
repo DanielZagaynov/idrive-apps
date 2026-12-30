@@ -26,6 +26,13 @@ for (let i = 0; i < 720000; i++) {
         m.put('parkBrake', 'NICHT_CODIERT');
         m.put('rpm', 65535);
     }
+    m.controls.accept('angle', a);
+    m.controls.accept('alternate', b);
+    if (i % 100 === 0) {
+        m.controls.accept('roll', 127);
+        m.controls.accept('menu', 0);
+        m.controls.pages(m);
+    }
     m.observeSteering('angle', a);
     m.put('angle', a.actualValueSteeringAngleDriver);
     m.observeSteering('alternate', b);

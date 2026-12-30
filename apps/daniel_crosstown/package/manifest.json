@@ -121,7 +121,7 @@
       ],
       "attributes": {
         "statusEngineSpeed2": "rs",
-          "statusEngineStatus": "rs",
+        "statusEngineStatus": "rs",
         "statusHandBrake": "rs"
       }
     },
@@ -157,6 +157,16 @@
       ],
       "attributes": {
         "AngleAcceleratorPedal": "s"
+      }
+    },
+    "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusSpecialFunctionButton": "s",
+        "statusRotarySteps": "s",
+        "statusRotaryPress": "s"
       }
     }
   },

@@ -176,6 +176,28 @@
               }
             }
           ]
+        },
+        "27": {
+          "type": "button",
+          "name": "crosstownInputs",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "SID_CROSSTOWN_WHEEL_AND_PEDALS",
+                "type": "StringId"
+              }
+            }
+          ]
         }
       }
     }
