@@ -75,6 +75,8 @@ class Game {
         this.player = { x: 0, y: mid, fromX: 0, fromY: mid, hop: 1, face: 'back' };    // it starts looking at you
         this.score = 0;
         this.camX = -CAM_BEHIND;
+        this.camY = mid;                  // smooth lateral tracking for the tilted camera
+        this.landedAt = -1;
         this.newBest = false;
         this.deadAt = 0;
         for (let i = 0; i < 40; i++) this._addColumn();
@@ -258,7 +260,12 @@ class Game {
         dt = clamp(dt, 0, MAX_DT);
         this.time += dt;
         const p = this.player;
-        if (p.hop < 1) p.hop = Math.min(1, p.hop + dt / HOP_S);
+        if (p.hop < 1) {
+            p.hop = Math.min(1, p.hop + dt / HOP_S);
+            if (p.hop === 1) this.landedAt = this.time;
+        }
+        const across = p.fromY + (p.y - p.fromY) * p.hop;
+        this.camY += (across - this.camY) * Math.min(1, dt * 6);
 
         // the camera follows the hamster forward, never back
         const target = p.x - CAM_BEHIND;
@@ -314,4 +321,4 @@ class Game {
     }
 }
 
-module.exports = { Game, WIDTH, MARGIN, HOP_S, rng, hash2 };
+module.exports = { Game, WIDTH, MARGIN, HOP_S, CAM_BEHIND, rng, hash2 };

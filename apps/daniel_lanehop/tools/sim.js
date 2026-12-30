@@ -10,7 +10,7 @@
  *
  * and checks the rules: the game shows and takes the controller and touch
  * only while parked and on its page; moving closes it and gives them back;
- * input moves the hamster; frames use only CLEAR and RECT; the best score is
+ * input moves the hamster; frames use valid CLEAR, RECT and QUAD ops; the best score is
  * saved. It is NOT BMW's SDK or the real renderer.
  *
  *   node tools/sim.js [--linked] [--startup]
@@ -166,14 +166,14 @@ const msg = (type, payload) => {
     if (len) payload.copy(b, 8);
     return b;
 };
+const inspect = require('./inspect_frame.js');
 function checkOps(p) {
-    let i = 0;
-    while (i + 4 <= p.length) {
-        const op = p.readUInt32LE(i);
-        if (op === 1) i += 8;
-        else if (op === 2) i += 24;
-        else { R.badOps.push(op); return; }
-    }
+    if (R.badOps.length) return;
+    try {
+        if (p.length%4) throw Error('Truncated frame');
+        if (p.byteOffset%4) p = Buffer.from(p);
+        inspect(new Uint32Array(p.buffer, p.byteOffset, p.length/4));
+    } catch (err) { R.badOps.push(err.message); }
 }
 const renderServer = net.createServer((s) => {
     R.sock = s;
@@ -373,7 +373,7 @@ new Promise((r) => renderServer.listen(RENDER, r))
         expect('"Play" opened the embed page', visible.ST_Lanehop_Embed === true);
         expect('game shown (SHOW 1), controller grabbed, touch claimed over the field', R.shownNow && R.grab === true && R.claims && R.claims.length === 1 && Math.abs(R.claims[0].h - 132) < 1e-3, JSON.stringify(R.claims));
         expect('frames keep coming (the TICK loop runs)', R.frames > 8, `${R.frames} frames`);
-        expect('frames use only CLEAR and RECT', R.badOps.length === 0, JSON.stringify(R.badOps));
+        expect('frames use valid CLEAR, RECT and QUAD ops', R.badOps.length === 0, JSON.stringify(R.badOps));
         expect('game waits on its title screen', game().state === 'ready');
         ccuSeq++;
         ccu({ press: 1 });                        // press: start and hop
@@ -501,7 +501,7 @@ new Promise((r) => renderServer.listen(RENDER, r))
     .then(() => {
         expect('BACK: hidden, controller and touch given back', !R.shownNow && R.grab === false && R.claims.length === 0);
         expect('main page shows the best score', new RegExp(`Best: ${game().best}`).test(shown.lanehopStatus || ''), shown.lanehopStatus);
-        expect('frames used only CLEAR and RECT throughout', R.badOps.length === 0, JSON.stringify(R.badOps));
+        expect('frames used valid CLEAR, RECT and QUAD ops throughout', R.badOps.length === 0, JSON.stringify(R.badOps));
         finish();
     })
     .catch((e) => { console.error(e); process.exit(1); });

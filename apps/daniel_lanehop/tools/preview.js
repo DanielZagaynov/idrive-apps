@@ -2,7 +2,7 @@
 /**
  * Draws Lane Hop frames on the desktop, the way mgu-render would, into PNGs:
  * it runs src/game.js, builds each frame with src/draw.js and paints its
- * CLEAR / RECT ops (alpha blended) at the car's embed box size.
+ * CLEAR / RECT / QUAD ops (alpha blended) at the car's embed box size.
  *
  *   node tools/preview.js            sim-out/lanehop-{ready,play,over}.png
  *   node tools/preview.js --readme   also preview.png (the README picture)
@@ -21,7 +21,7 @@ const APP = path.join(__dirname, '..');
 const OUT = path.join(APP, 'sim-out');
 const box = (process.env.BOX || '1692x544').split('x').map(Number);
 
-/* ---- a tiny rasteriser for the two ops draw.js uses ---- */
+/* ---- a tiny rasteriser for the three ops draw.js uses ---- */
 function paint(words, scale, W, H) {
     const img = Buffer.alloc(W * H * 4);
     const f = new Float32Array(words.buffer, words.byteOffset, words.length);
@@ -40,6 +40,46 @@ function paint(words, scale, W, H) {
             }
         }
     };
+    // Intersect four inward half-planes at the pixel centre, with the same
+    // one-pixel coverage ramp as the QUAD shader on the head unit.
+    const face = (offset,c) => {
+        const p=[];
+        let left=W,top=H,right=0,bottom=0,area=0;
+        for (let k=0;k<8;k+=2) {
+            const x=f[offset+k]*scale, y=f[offset+k+1]*scale;
+            p.push(x,y);
+            left=Math.min(left,x); right=Math.max(right,x);
+            top=Math.min(top,y); bottom=Math.max(bottom,y);
+        }
+        for (let j=0;j<8;j+=2) area+=p[j]*p[(j+3)%8]-p[j+1]*p[(j+2)%8];
+        if (Math.abs(area)<0.000001) return;
+        const edges=[];
+        for (let j=0;j<8;j+=2) {
+            const dx=p[(j+2)%8]-p[j], dy=p[(j+3)%8]-p[j+1];
+            const len=Math.sqrt(dx*dx+dy*dy);
+            if (len<0.000001) continue;
+            const nx=-dy*Math.sign(area)/len, ny=dx*Math.sign(area)/len;
+            edges.push([nx,ny,0.5-nx*p[j]-ny*p[j+1]]);
+        }
+        const r=c>>>24, g=(c>>>16)&255, b=(c>>>8)&255, alpha=(c&255)/255;
+        const x0=Math.max(0,Math.floor(left)), y0=Math.max(0,Math.floor(top));
+        const x1=Math.min(W,Math.ceil(right)), y1=Math.min(H,Math.ceil(bottom));
+        for (let y=y0;y<y1;y++) {
+            for (let x=x0;x<x1;x++) {
+                let a=alpha;
+                for (let j=0;j<edges.length;j++) {
+                    const e=edges[j], d=e[0]*(x+0.5)+e[1]*(y+0.5)+e[2];
+                    if (d<=0) { a=0; break; }
+                    if (d<1) a*=d;
+                }
+                if (a===0) continue;
+                const pos=(y*W+x)*4;
+                img[pos]=Math.round(img[pos]*(1-a)+r*a);
+                img[pos+1]=Math.round(img[pos+1]*(1-a)+g*a);
+                img[pos+2]=Math.round(img[pos+2]*(1-a)+b*a);
+            }
+        }
+    };
     while (i < words.length) {
         const op = words[i];
         if (op === draw.OP_CLEAR) { fill(0, 0, W, H, words[i + 1]); i += 2; }
@@ -47,7 +87,8 @@ function paint(words, scale, W, H) {
             const x = f[i + 1] * scale, y = f[i + 2] * scale, w = f[i + 3] * scale, h = f[i + 4] * scale;
             fill(x, y, x + w, y + h, words[i + 5]);
             i += 6;
-        } else throw new Error(`preview: op ${op} at word ${i} is not one draw.js should send`);
+        } else if (op === draw.OP_QUAD) { face(i+1,words[i+9]); i+=10; }
+        else throw new Error(`preview: op ${op} at word ${i} is not one draw.js should send`);
     }
     return img;
 }
