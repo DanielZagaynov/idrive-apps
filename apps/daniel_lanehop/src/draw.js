@@ -17,7 +17,7 @@
  *
  * Node 8: no ?. ?? or class fields.
  */
-const G = require('./game');
+const G = require('./game.js');
 const WIDTH = G.WIDTH, hash2 = G.hash2;
 
 const CELL = 12;

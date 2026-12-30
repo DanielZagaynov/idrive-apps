@@ -113,8 +113,8 @@
           "rows": [
             {
               "Text": {
-                "value": "",
-                "type": "Text"
+                "value": "SID_LANEHOP_STARTING_LANE_HOP",
+                "type": "StringId"
               }
             }
           ]
@@ -165,8 +165,8 @@
           "rows": [
             {
               "Text": {
-                "value": "",
-                "type": "Text"
+                "value": "SID_LANEHOP_STARTING_LANE_HOP",
+                "type": "StringId"
               }
             }
           ]

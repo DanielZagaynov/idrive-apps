@@ -6,7 +6,7 @@
  *    id, x.y.z version, tree with package.json, modules, sdk), and
  *    package.json / rhmiData/application.json carry the same id and version;
  *  - package.json says mguHmi;
- *  - each module compiles (node --check) and requires only './<module>',
+ *  - each module compiles (node --check) and requires only './<module>.js',
  *    the names in "sdk" and Node builtins; no syntax Node 8 lacks (?. ??);
  *  - for ID7 and ID8: application.xml and uiDescription.json name the same
  *    containers and components, ids are unique, no ParentState on iDrive 8,
@@ -19,7 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const builtins = require('module').builtinModules;
+const builtins = require('module').builtinModules || Object.keys(process.binding('natives'));
 
 const APP = path.join(__dirname, '..');
 const errors = [];
@@ -52,6 +52,8 @@ if (fs.existsSync(path.join(APP, tree, 'javascript', 'app.js'))) {
 if (fs.existsSync(path.join(APP, tree, 'node_modules', 'oap-sdk'))) {
     fail(`${tree}/node_modules/oap-sdk exists: the SDK must not be in the repository`);
 }
+const lock = readJson(`${tree}/npm-shrinkwrap.json`);
+if (!lock || lock.name !== m.id || lock.version !== m.version) fail('npm-shrinkwrap.json must match mgu-app.json');
 const appJson = readJson(`${tree}/rhmiData/application.json`);
 const application = (appJson && appJson.application) || {};
 if (application.name !== m.id || application.version !== m.version) {
@@ -63,7 +65,10 @@ const modules = Array.isArray(m.modules) ? m.modules : [];
 const sdk = Array.isArray(m.sdk) ? m.sdk : [];
 if (!modules.length) fail('mgu-app.json: modules is empty');
 if (!sdk.length) fail('mgu-app.json: sdk is empty');
-const moduleNames = modules.map((f) => `./${path.basename(f, '.js')}`);
+// The Store indexes exact basenames, including the extension. Node's
+// module resolver would quietly allow imports the head unit rejects.
+const moduleNames = modules.map((f) => `./${path.basename(f)}`);
+if (new Set(moduleNames).size !== modules.length) fail('Duplicate app module basename');
 const sources = {};
 modules.forEach((rel) => {
     const file = path.join(APP, rel);
@@ -82,7 +87,8 @@ modules.forEach((rel) => {
     while ((hit = re.exec(src))) {
         const name = hit[1];
         const ok = sdk.indexOf(name) >= 0 || builtins.indexOf(name) >= 0 ||
-            moduleNames.indexOf(name) >= 0 || moduleNames.indexOf(name.replace(/\.js$/, '')) >= 0;
+            moduleNames.indexOf(name) >= 0;
+        if (name.startsWith('./') && hit[0] !== `require('${name}')`) fail(`${rel}: use a literal single-quoted import for the Store linker`);
         if (!ok) fail(`${rel}: require('${name}') is not a module, an sdk name or a Node builtin`);
     }
 });

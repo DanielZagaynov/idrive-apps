@@ -33,20 +33,33 @@ With mgu-render's controller gate installed, the game holds the whole controller
 you play. Without it, the HMI keeps tilt up (its menu) and tilt left (BACK): press to hop
 forward, and the knob, tilt right and tilt down still work.
 
-## Install
+## Install or update
 
-1. Push this repo to GitHub. If it's already a source in the Store, its next check offers the new app.
-2. Store → **Lane Hop** → Install. This also installs **mgu-render** if it's missing (`needs: renderer`).
-3. If mgu-render was just installed, **restart the head unit** (Store → Settings → Restart head unit).
-   mgu-render's in-page (embed) drawing starts working from the next boot. Until then the game draws on its own layer.
+While parked, refresh the repository in MGU Store. Open **Lane Hop** and select
+**Install** or **Update**. Version 0.2.1 fixes the Store bundle imports and the
+startup sequence for the centre display. It keeps the existing high score.
 
-## Safety
+The first screen is a native iDrive page. When it says **Press "Play"**, select
+**Play**, then press the knob or tap the game to hop. If the screen renderer
+has just been installed, restart the head unit from the Store settings to
+enable in-page drawing. Lane Hop can also use the renderer's separate layer.
 
-The game page opens and stays open only while Vehicle2's speed reads below 3 km/h, with a
-reading less than 3 s old (`src/speed.js`, the same rule as AirPlay Mirror). When the car
-moves or the speed signal goes quiet, the game pauses, the controller and touch go back to
-the HMI, and the app returns to its main page, which says *Lane Hop is available when parked*.
-Your game is kept, so **Play** continues it once you've stopped.
+- **Connecting to mgu-render** means the menu has opened and the graphics service
+  is still starting. If it stays unavailable, check that **mgu-render** is
+  installed and current in the Store.
+- **Waiting for vehicle speed** means no recent valid reading has arrived.
+  The game stays closed until the parked check passes.
+- If the game display fails to appear, the app releases the controls and
+  returns to the menu. Select **Play** again if offered an alternate display.
+
+## Parked check
+
+Vehicle2 speed comes from both notifications and one-second reads. The
+existing threshold is below 3 km/h with a reading under 3 seconds old.
+An invalid value, an expired signal or a value at or above the threshold
+pauses play and closes the game page. A slow reply cannot override a newer
+notification. Use the game only when parked. **Play** resumes the same game
+after a pause.
 
 ## Layout
 
@@ -55,40 +68,46 @@ mgu-app.json                id, version, modules, the oap-sdk names they use
 src/lanehop.js              the app: pages, parked gate, renderer, controller, touch, best score
 src/game.js                 the rules (no car APIs): lanes, moves, collisions, score
 src/draw.js                 a frame as mgu-render draw ops (CLEAR + RECT pixel art in 3/4 view, 30-60 KB a frame)
-src/speed.js                "parked", from Vehicle2's speed (copied from daniel_airplay)
-src/mgu_render_client.js    the renderer's client (copied from mgu-store)
+src/speed.js                parked check using Vehicle2 readings and notifications
+src/mgu_render_client.js    the renderer's client from mgu-store (package/LICENSE.mgu-renderd)
 package/                    the staged package (manifest/permissions copied from the Store app)
 tools/gen_rhmi.js           the page table: ST_Lanehop_Main, _Embed, _Layer
 tools/make_icon.js          draws the tile icon
 tools/check.js              offline checks before you push
 tools/test_game.js          the rules: passable worlds, safe start, lane groups, collisions, fairness
-tools/sim.js                runs the app on your PC against a stand-in HMI, speed and renderer
+tools/sim.js                tests startup and play against a simulated HMI, speed service and renderer
+tools/link_sim.js           uses the Store linker with simulated SDK modules
 tools/preview.js            draws frames to PNG (sim-out/) the way mgu-render would
 tools/build.js              packs it with mgu-store's own linker
 ```
 
-## Working on it
+## Build and verify
+
+Run these from `apps/daniel_lanehop`. The last four commands use a local
+checkout of mgu-store. Run the simulator with Node 8 for head unit compatibility.
 
 ```sh
-cd apps/daniel_lanehop
-node tools/gen_rhmi.js      # after editing the page table
-node tools/check.js         # names, ids, texts, versions, Node 8 syntax, icon
-node tools/test_game.js     # the game's rules
-node tools/sim.js           # the app against a simulated car and renderer
-node tools/preview.js       # see frames in sim-out/
+node tools/check.js
+node tools/test_game.js
+node tools/preview.js
+node tools/build.js --mgu-store ../../../mgu-store-ref
+node tools/link_sim.js ../../../mgu-store-ref
+node tools/sim.js --linked
+node tools/sim.js --linked --startup
 ```
 
-Bump `version` in `mgu-app.json`, `package/package.json` and `package/rhmiData/application.json`
-together when you release (the car only installs a higher version).
+The Store linker resolves exact app filenames including `.js`. The simulator
+can run the linked code using the Store's synthetic donor and test doubles.
+The files under `sim-out/` are for desktop testing only. The Store links
+the installed package with the car's own SDK.
 
-## Not tested on a car yet
+The startup test checks page setup before enabling the tile, the visibility
+report, a late renderer, a missing speed getter, fallback to layer mode,
+a missing first frame, renderer reconnection and controller release. The game
+simulation also covers the regular embedded page, inputs, parking check and
+best score. Neither simulation verifies the physical head unit.
 
-Everything above runs on a PC against stand-ins, not BMW's SDK or the real renderer. On the
-first run in the car, check:
-
-- the game fills the page and the pixel art isn't stretched (the field is scaled to the box height);
-- the controller: knob direction, tilts, and the press (with and without the controller gate);
-- touch: taps and swipes land where you expect;
-- moving off closes the game (try a slow roll in a car park).
-
-Logs: the app's `logger` lines (DLT, logging id `LHOP`), and `journalctl -u mgu-render`.
+For releases, update the version in `mgu-app.json`, `package/package.json`,
+`package/npm-shrinkwrap.json` and `package/rhmiData/application.json`. The
+native page table is in `tools/gen_rhmi.js`, which the build runs automatically.
+The app's logging ID is `LHOP`.

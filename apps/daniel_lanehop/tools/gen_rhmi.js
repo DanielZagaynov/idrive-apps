@@ -11,7 +11,7 @@
  *                      it (embed placement)
  *   ST_Lanehop_Layer   LT_State_Wide: the host page while mgu-render draws on its
  *                      own layer instead (no embed template on this unit)
- * The two game pages hold one empty focusable button each, as the Store's host
+ * The two game pages hold one focusable button each, as the Store's host
  * pages do: the controller has something to focus, BACK closes the page, and
  * without mgu-render's controller gate the HMI's press on it is the game's
  * press.
@@ -53,8 +53,8 @@ const STATES = [
         text(20, 'lanehopStatus', 'Starting'),
         button(21, 'lanehopPlay', 'Play')
     ]),
-    state(2, 'ST_Lanehop_Embed', 11, TITLE, 1, [button(30, 'lanehopEmbedFocus', '')], 'LT_State_A4A_WelcomeApp'),
-    state(3, 'ST_Lanehop_Layer', 12, TITLE, 1, [button(40, 'lanehopLayerFocus', '')])
+    state(2, 'ST_Lanehop_Embed', 11, TITLE, 1, [button(30, 'lanehopEmbedFocus', 'Starting Lane Hop…')], 'LT_State_A4A_WelcomeApp'),
+    state(3, 'ST_Lanehop_Layer', 12, TITLE, 1, [button(40, 'lanehopLayerFocus', 'Starting Lane Hop…')])
 ];
 
 function statesFor(hmi) {

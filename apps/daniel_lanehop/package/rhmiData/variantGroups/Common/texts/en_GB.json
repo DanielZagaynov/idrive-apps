@@ -2,5 +2,6 @@
   "SID_TEMP_EMPTY": "",
   "SID_LANEHOP_TITLE": "Lane Hop",
   "SID_LANEHOP_STARTING": "Starting",
-  "SID_LANEHOP_PLAY": "Play"
+  "SID_LANEHOP_PLAY": "Play",
+  "SID_LANEHOP_STARTING_LANE_HOP": "Starting Lane Hop…"
 }

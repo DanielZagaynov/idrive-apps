@@ -13,7 +13,7 @@
  * input moves the hamster; frames use only CLEAR and RECT; the best score is
  * saved. It is NOT BMW's SDK or the real renderer.
  *
- *   node tools/sim.js
+ *   node tools/sim.js [--linked] [--startup]
  */
 const fs = require('fs');
 const os = require('os');
@@ -22,6 +22,8 @@ const path = require('path');
 const EventEmitter = require('events');
 const Module = require('module');
 
+const startup = process.argv.indexOf('--startup') >= 0;
+const linked = process.argv.indexOf('--linked') >= 0;
 const APP = path.join(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(APP, 'mgu-app.json'), 'utf8'));
 const pkgDir = path.join(APP, manifest.tree);
@@ -44,10 +46,21 @@ const logger = {
 const byName = {};
 const shown = {};
 const visible = {};
+const reports = [], pushed = new Set(), opened = [];
+let enabled = false, mapped = false, appInstance, mainAttempts = 0;
 Object.keys(ui.containers).forEach((cid) => {
     const c = ui.containers[cid];
     const st = new EventEmitter();
     st.getId = () => Number(cid);
+    st.updateResources = () => {
+        if (startup && c.name === 'ST_Lanehop_Main' && ++mainAttempts === 1) {
+            return Promise.reject(new Error('HMI still preparing'));
+        }
+        return new Promise((resolve) => setTimeout(() => {
+            pushed.add(c.name);
+            resolve();
+        }, 30));
+    };
     byName[c.name] = st;
     Object.keys(c.components).forEach((id) => {
         const d = c.components[id];
@@ -64,35 +77,66 @@ Object.keys(ui.containers).forEach((cid) => {
 const setVisible = (name, on) => { visible[name] = on; byName[name].emit('visible', { visible: on }); };
 const rhmi = new EventEmitter();
 rhmi.getByName = (n) => byName[n] || null;
-rhmi.mapEntryState = () => Promise.resolve();
-rhmi.openEntryState = () => { setVisible('ST_Lanehop_Main', true); return Promise.resolve(); };
-rhmi.openState = (n) => { setImmediate(() => setVisible(n, true)); return Promise.resolve(); };
+rhmi.mapEntryState = (uuid, state) => { mapped = state === byName.ST_Lanehop_Main; return Promise.resolve(); };
+function openPage(name) {
+    if (!pushed.has(name)) problems.push('HMI opened a blank page: ' + name);
+    opened.push(name);
+    setVisible(name, true);
+}
+rhmi.openEntryState = () => {
+    if (!initializedCalled || !enabled || !mapped) problems.push('entry opened too early');
+    openPage('ST_Lanehop_Main');
+    return Promise.resolve();
+};
+rhmi.openState = (n) => {
+    if (startup && n === 'ST_Lanehop_Embed') return Promise.reject(new Error('embed template unavailable'));
+    setImmediate(() => openPage(n));
+    return Promise.resolve();
+};
 rhmi.closeState = (n) => { if (visible[n]) setImmediate(() => setVisible(n, false)); return Promise.resolve(); };
 
 /* ---- oap-sdk stand-in ---- */
+let speedNotify;
 let speedRaw = 0;             // 1/64 km/h; null = no answer
 let initializedCalled = false;
 let frontCcu = null;          // FrontCCU subscriber
 class OnlineApp extends EventEmitter {
-    constructor() { super(); this.rhmiApplication = rhmi; this.appDescription = appDescription; this.startReason = 'ENTRY_POINT'; }
-    start() { setImmediate(() => this.emit('initialized')); return Promise.resolve(); }
+    constructor() { super(); appInstance = this; this.rhmiApplication = rhmi; this.appDescription = appDescription; this.startReason = 'ENTRY_POINT'; }
+    start() {
+        setImmediate(() => {
+            this.emit('appStatusProxyReady');
+            this.emit('initialized');
+            if (!startup) this.emit('entryPointExecute', appDescription.application.entryPoints[0].uuid);
+        });
+        return Promise.resolve();
+    }
     initialized() { initializedCalled = true; return Promise.resolve(); }
     getAppId() { return manifest.id; }
-    registerActive() {}
+    registerActive() { reports.push('active'); }
+    registerHmiVisible() { reports.push('visible'); }
+    unregisterHmiVisible() { reports.push('hidden'); }
     getLastExecutedEntryPointUuid() { return null; }
     destroyBundles() { return Promise.resolve(); }
     getEntryPoints() {
         return appDescription.application.entryPoints.map((d) => ({
-            getDescription: () => d, init: () => Promise.resolve(), setAvailability: () => Promise.resolve()
+            getDescription: () => d, init: () => Promise.resolve(), setAvailability: (value) => {
+                if (!pushed.has('ST_Lanehop_Main')) problems.push('tile enabled before the main rows arrived');
+                enabled = value === 'ENABLED';
+                return Promise.resolve();
+            }
         }));
     }
 }
 const someipBuilders = {
-    buildAndInitTypedProxy: (iface) => {
-        if (iface !== 'de.bmw.infotainment.vehicle.Vehicle2') return Promise.reject(new Error('unexpected ' + iface));
-        return Promise.resolve({ statusCarSpeed2: { getValue: () => (speedRaw === null ? Promise.reject(new Error('timeout')) : Promise.resolve({ speedVehicleCentreOfGravity: speedRaw })) } });
-    },
     buildTypedProxy: (iface) => {
+        if (iface === 'de.bmw.infotainment.vehicle.Vehicle2') {
+            const attr = { subscribe: (cb) => { speedNotify = cb; return Promise.resolve(); } };
+            if (!startup) attr.getValue = () => speedRaw === null ? Promise.reject(new Error('timeout'))
+                : Promise.resolve({speedVehicleCentreOfGravity:speedRaw});
+            return Promise.resolve({
+                init: () => Promise.resolve(), waitUntilAvailable: () => Promise.resolve(), statusCarSpeed2:attr
+            });
+        }
         if (iface !== 'de.bmw.infotainment.controlelements.FrontCCU') return Promise.reject(new Error('unexpected ' + iface));
         return Promise.resolve({
             init: () => Promise.resolve(), waitUntilAvailable: () => Promise.resolve(),
@@ -114,7 +158,7 @@ Module._load = function (request) {
 
 /* ---- mgu-render stand-in (wire format: u32 type, u32 len, payload padded to 4) ---- */
 const BOX = { x: 104, y: 88, w: 1692, h: 544 };
-const R = { shownNow: false, frames: 0, badOps: [], mode: null, place: null, hello: null, claims: null, grab: null, fps: null, sock: null };
+const R = { hellos:0, shownNow: false, frames: 0, badOps: [], mode: null, place: null, hello: null, claims: null, grab: null, fps: null, sock: null };
 const msg = (type, payload) => {
     const len = payload ? payload.length : 0;
     const b = Buffer.alloc(8 + len + ((4 - (len & 3)) & 3));
@@ -144,16 +188,28 @@ const renderServer = net.createServer((s) => {
             buf = buf.slice(8 + len);
             if (type === 1) {                         // HELLO -> X_READY, READY
                 R.hello = p.toString().split('\0')[0];
-                const ready = Buffer.alloc(52);
-                ready.writeUInt32LE(1, 0); ready.writeUInt32LE(3, 4); ready.writeUInt32LE(1 | 2 | 4, 8);   // layer+embed; touch, controller, front gate
-                [BOX.x, BOX.y, BOX.w, BOX.h].forEach((v, i) => ready.writeInt32LE(v, 12 + i * 4));
-                [0, 80, 1920, 640].forEach((v, i) => ready.writeInt32LE(v, 28 + i * 4));
-                s.write(msg(0x4d520101, ready));
-                const r = Buffer.alloc(12); r.writeUInt32LE(1920, 4); r.writeUInt32LE(720, 8);
-                s.write(msg(101, r));
-            } else if (type === 0x4d520001) R.mode = p.readUInt32LE(0) === 2 ? 'embed' : 'layer';
-            else if (type === 2) R.place = { x: p.readInt32LE(0), y: p.readInt32LE(4), w: p.readInt32LE(8), h: p.readInt32LE(12), scale: p.readFloatLE(16) };
-            else if (type === 3) R.shownNow = p.readUInt32LE(0) === 1;
+                const layerOnly = ++R.hellos > 1;
+                R.answer = () => {
+                    const ready = Buffer.alloc(52);
+                    ready.writeUInt32LE(1, 0);
+                    ready.writeUInt32LE(layerOnly ? 1 : 3, 4);
+                    ready.writeUInt32LE(startup ? 5 : 7, 8);
+                    if (!layerOnly) [BOX.x, BOX.y, BOX.w, BOX.h].forEach((v, i) => ready.writeInt32LE(v, 12 + i * 4));
+                    [0, 80, 1920, 640].forEach((v, i) => ready.writeInt32LE(v, 28 + i * 4));
+                    s.write(msg(0x4d520101, ready));
+                    const r = Buffer.alloc(12); r.writeUInt32LE(1920, 4); r.writeUInt32LE(720, 8);
+                    s.write(msg(101, r));
+                };
+                if (!startup || layerOnly) R.answer();
+            } else if (type === 0x4d520001) {
+                R.mode = p.readUInt32LE(0) === 2 ? 'embed' : 'layer';
+                if (R.hellos > 1 && R.mode === 'embed') problems.push('embed requested on a layer-only renderer');
+            } else if (type === 2) R.place = { x: p.readInt32LE(0), y: p.readInt32LE(4), w: p.readInt32LE(8), h: p.readInt32LE(12), scale: p.readFloatLE(16) };
+            else if (type === 3) {
+                R.shownNow = p.readUInt32LE(0) === 1;
+                if (R.shownNow && !R.frames) problems.push('SHOW arrived before the first frame');
+                stateMsg(R.shownNow && !R.noPaint, true);
+            }
             else if (type === 9) {
                 const n = p.readUInt32LE(0);
                 R.claims = [];
@@ -182,7 +238,7 @@ const ccu = (o) => {
     R.sock.write(msg(0x4d520103, b));
 };
 const stateMsg = (onScreen, front) => {
-    const b = Buffer.alloc(12); b.writeUInt32LE(2, 0); b.writeUInt32LE(onScreen ? 1 : 0, 4); b.writeUInt32LE(front ? 1 : 0, 8);
+    const b = Buffer.alloc(12); b.writeUInt32LE(R.mode === 'embed' ? 2 : 1, 0); b.writeUInt32LE(onScreen ? 1 : 0, 4); b.writeUInt32LE(front ? 1 : 0, 8);
     R.sock.write(msg(0x4d520102, b));
 };
 
@@ -195,11 +251,116 @@ const game = () => app.game;
 const pos = () => `x=${game().player.x} y=${game().player.y} state=${game().state} paused=${game().paused}`;
 
 console.log(`${manifest.id} on ID7 (simulated)`);
+function finish() {
+    if (problems.length) {
+        console.log(log.map((l) => '    ' + l).join('\n'));
+        console.error(problems.map((p) => '  FAIL ' + p).join('\n'));
+        process.exit(1);
+    }
+    console.log('  all ok (' + R.frames + ' frames drawn)');
+    process.exit(0);
+}
+
+async function startupChecks() {
+    // No speed getter and no renderer handshake yet. The launcher must
+    // still receive its visibility report and the widget page must work.
+    expect('menu works before graphics service', /Connecting/.test(shown.lanehopStatus));
+    app._waitSince -= 8000;
+    app._update();
+    await wait(60);
+    press('lanehopPlay');
+    expect('renderer timeout is explained and blocks Play', /needs mgu-render/.test(shown.lanehopStatus) && !R.shownNow);
+    R.answer();
+    await wait(230);
+    expect('waiting for speed, no false Play prompt', /Waiting for vehicle speed/.test(shown.lanehopStatus));
+    const notify = (raw) => speedNotify({ speedVehicleCentreOfGravity: raw });
+    notify(0);
+    const read = app.speed.proxy.statusCarSpeed2;
+    let complete;
+    read.getValue = () => new Promise((resolve) => { complete = resolve; });
+    const pending = app.speed.poll();
+    await Promise.resolve();
+    notify(5 * 64);
+    complete({speedVehicleCentreOfGravity:0});
+    await pending;
+    delete read.getValue;
+    expect('late parked read cannot overrule a newer movement signal', !app.speed.parked());
+    for (const v of [65535, -1, null, NaN, '0', 3 * 64]) {
+        notify(v);
+        if (app.speed.parked()) problems.push('parked on invalid speed or threshold ' + v);
+    }
+    notify(0);
+    await wait(200);
+    press('lanehopPlay');
+    await wait(310);
+    expect('rejected embed page fell back to the layer', R.mode === 'layer' && R.shownNow && visible.ST_Lanehop_Layer);
+    expect('native controller kept by HMI, touch claimed', !R.grab && R.claims.length === 1);
+    const dial = (pos, button) => frontCcu({frontRotaryEncoderOperation:pos,frontRotaryEncoderPushButton:button});
+    dial(20,0); dial(20,1); press('lanehopLayerFocus'); dial(20,0);
+    await wait(280);
+    expect('native press and FrontCCU start exactly one hop', game().player.x === 1, pos());
+    const y = game().player.y;
+    dial(21,0);
+    await wait(220);
+    expect('ungated knob moves sideways', game().player.y === y + 1, pos());
+    notify(65535);
+    await wait(135);
+    expect('invalid notification hides immediately', game().paused && !R.shownNow && !R.claims.length);
+    notify(0);
+    R.noPaint = true;
+    press('lanehopPlay');
+    await wait(215);
+    expect('first frame acknowledgement pending', app._paintDeadline > 0 && R.shownNow);
+    app._paintDeadline = 1;
+    app._update();
+    await wait(115);
+    expect('black display returns to a retryable menu', !R.shownNow && /retry/.test(shown.lanehopStatus));
+    R.noPaint = false;
+    notify(0);
+    press('lanehopPlay');
+    await wait(190);
+    expect('retry after a blank display', R.shownNow && !game().paused);
+    R.sock.destroy();
+    await wait(200);
+    expect('renderer loss releases all input and closes page', game().paused && !app.gpu.visible &&
+        !app.gpu.grabbing && !app.gpu.claims.length && !visible.ST_Lanehop_Layer);
+    await wait(3260);
+    expect('layer-only reconnect sends no unsupported mode', R.hellos === 2 && app._renderer === 'ready' && R.mode === 'layer');
+    expect('a notification alone expires', !app.speed.parked());
+    notify(0);
+    press('lanehopPlay');
+    await wait(220);
+    expect('playable again after reconnection', R.shownNow && !game().paused);
+    app.emit('changeVisibility',{visible:false});
+    await wait(150);
+    setVisible('ST_Lanehop_Layer', true);
+    await wait(80);
+    expect('late visibility cannot bring back a closed game', !app._visible && !visible.ST_Lanehop_Layer);
+    expect('leaving the app releases all controls and reports hidden', !R.shownNow && !R.claims.length &&
+        game().paused && reports[reports.length-1] === 'hidden');
+    finish();
+}
+
 let at;
 new Promise((r) => renderServer.listen(RENDER, r))
-    .then(() => { app = require(path.join(APP, manifest.modules[0])).app; return wait(1200); })
+    .then(() => {
+        if (linked) global.laneHopStubs = stubs;
+        require(path.join(APP, linked ? 'sim-out/linked.js' : manifest.modules[0]));
+        app = appInstance;
+        return wait(1200);
+    })
     .then(() => {
         expect('app called initialized()', initializedCalled);
+        if (startup) expect('rejected startup rows retried before enabling the tile', mainAttempts === 2);
+        expect('pages pushed, tile enabled, entry opens once', pushed.size === 3 && enabled && opened.join() === 'ST_Lanehop_Main');
+        expect('MainApp received active and visible', reports.indexOf('active') >= 0 && reports.indexOf('visible') >= 0);
+        pushed.clear();
+        rhmi.emit('restoreHmi');
+        return wait(100);
+    })
+    .then(() => {
+        expect('HMI restore sends all pages again', pushed.size === 3);
+        if (startup) return startupChecks();
         expect('connected to mgu-render as daniel_lanehop, embed mode', R.hello === 'daniel_lanehop' && R.mode === 'embed', JSON.stringify(R.mode));
         expect('placed over the box, scaled so the field fills its height', R.place && R.place.w === BOX.w && Math.abs(R.place.scale - BOX.h / 132) < 1e-3, JSON.stringify(R.place));
         expect('frame cap 30 fps', R.fps === 30);
@@ -341,12 +502,6 @@ new Promise((r) => renderServer.listen(RENDER, r))
         expect('BACK: hidden, controller and touch given back', !R.shownNow && R.grab === false && R.claims.length === 0);
         expect('main page shows the best score', new RegExp(`Best: ${game().best}`).test(shown.lanehopStatus || ''), shown.lanehopStatus);
         expect('frames used only CLEAR and RECT throughout', R.badOps.length === 0, JSON.stringify(R.badOps));
-        if (problems.length) {
-            console.log(log.map((l) => `    ${l}`).join('\n'));
-            console.error(problems.map((p) => `  FAIL ${p}`).join('\n'));
-            process.exit(1);
-        }
-        console.log(`  all ok (${R.frames} frames drawn)`);
-        process.exit(0);
+        finish();
     })
     .catch((e) => { console.error(e); process.exit(1); });
