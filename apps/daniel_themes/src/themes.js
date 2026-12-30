@@ -4,7 +4,7 @@
  * live needles and readouts: speed, rpm and gear from the car
  * (src/car.js), drawn through cluster-render (src/cluster.js). Starts with
  * the head unit (mguAppStartType autostart); its tile opens one page to
- * browse sample previews, apply a theme, and toggle the overlay and glow.
+ * browse sample previews, apply a theme, and toggle the overlay and gauge fill.
  *
  * The rule that keeps it safe: the theme is on the cluster only while the
  * car's speed is known and fresh (read within 2.5 s). Without it (no
@@ -826,7 +826,7 @@ class Themes extends OnlineApp {
         if (!step) {
             this._write(C.status, 'Text', status);
             this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
-            this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn glow off' : 'Turn glow on');
+            this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn gauge fill off' : 'Turn gauge fill on');
         }
         const t = this._themes[this._index], n = this._themes.length;
         if (!t) return;

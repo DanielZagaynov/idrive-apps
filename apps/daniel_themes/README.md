@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.4.5 keeps the existing selection and settings,
+this directory. Version 0.5.0 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -20,20 +20,33 @@ Open **Cluster Themes** while parked. The large picture is the sample
 you are browsing. Its neighbours show what comes next. The speed, map
 and other readings in the gallery are examples. Only **Apply theme**
 changes the active design and turns it on. **Cluster** returns to the
-BMW instruments or restores the saved design. **Glow** controls the
-speed and RPM bands independently of fuel and temperature.
+BMW instruments or restores the saved design. **Gauge fill** controls
+the speed and RPM bars independently of fuel and temperature. It uses
+the previous Glow setting and defaults to on for a new installation.
 
 - With the `mgu-render/1` layer and controller support, turn the iDrive
   knob or tilt left or right to browse. Press to apply. Tilt down for
-  Cluster, down again for Glow, then down once more for Wheel menu.
+  Cluster, down again for Gauge fill, then down once more for Wheel menu.
   Tilt up to return to Apply.
 - With touch support, swipe horizontally or tap a side preview. Where
   BMW controls the knob, the highlight follows the native buttons.
 - Without a compatible screen renderer, the iDrive page shows a
   three-theme preview with native Previous, Next, Apply, on/off and
-  glow controls. Wheel menu is in the rendered gallery. The fallback uses
+  gauge fill controls. Wheel menu is in the rendered gallery. The fallback uses
   the native 0.4.3 page layout so older cached pages have matching controls.
   The cluster only requires `cluster-render`.
+
+### Live gauge fill
+
+Each bar grows from zero to the current reading. The leading edge and
+needle follow the same smoothed signal. The speed bar clears at a stop
+and the RPM bar clears when engine data expires. The speed scale uses
+the theme's display unit. The tachometer uses the engine speed in RPM.
+
+The channel follows the artwork on each side. The printed ticks and
+numbers remain visible above the colour. Round, angular and straight
+instruments have their own paths. On the straight instruments, the
+marker follows the tape. The parked menu can open over a live tachometer.
 
 ### Right-side theme list
 
@@ -115,9 +128,9 @@ the letter.
 The app requests the cluster overlay only when enabled and a speed
 sample has arrived in the last 2.5 seconds. The gate checks every 250 ms.
 If the signal goes stale or an essential layer is refused, the app
-withdraws the overlay. RPM also expires. Speed and engine speed are
-independent of the animation of the needles. A decorative glow may be
-dropped if picture memory runs short.
+withdraws the overlay. RPM also expires. Digital readouts use the latest
+sample. The bars update on the same tick as the needles. If a bar file
+is missing or invalid, that side retains the original unfilled face.
 
 Fuel uses the original 59 L assumption and range is converted from km
 to miles. Both come from `KombiIF.statusRangeTankStatus`. Engine
@@ -130,13 +143,13 @@ The centre map opening and BMW's bottom information row are transparent.
 The existing mask can cover BMW's speed-limit sign. The app does not
 reproduce that sign. The renderer shares picture memory between clients.
 The build caps each theme at 10.67 MiB, based on Christmas Wood, including
-both copies of the image data. Available headroom on a specific car depends
+both copies of the image data and the parked picker. Headroom also depends
 on other running apps.
 
 The owner confirmed the previous Christmas Wood build and switching on
 the car, including opening the gallery in 0.4.3. After a reported failure to
-launch 0.4.4, 0.4.5 restores that page and isolates individual control errors
-from tile registration. Tests use a desktop and a protocol simulator. The
+launch 0.4.4, version 0.4.5 restored that page and isolated individual control
+errors from tile registration. Version 0.5.0 retains that layout. Tests use a desktop and a protocol simulator. The
 physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 
@@ -152,6 +165,7 @@ node tools/test_transmission.js
 node tools/test_picker.js
 node tools/test_browse.js
 node tools/test_instruments.js
+node tools/test_bars.js
 node tools/test_gallery.js
 node --expose-gc tools/sim.js
 node tools/link_sim.js ../../../mgu-store-ref
@@ -169,6 +183,10 @@ protocol stand-in. It covers page visibility, browsing without applying,
 theme switching, missing data, settings and renderer restarts. Inspect
 the captures in `sim-out/` for fit. The packaging command creates
 a Store source archive. The installed app is linked on the head unit.
+
+Run `node --expose-gc tools/drive_preview.js` on a desktop with the tools
+installed to render a sequence at 30 fps in `sim-out/drive`. The sample
+telemetry and map stay on the desktop.
 
 To regenerate artwork, install the tools and run the full build. It
 needs ffmpeg and the Barlow atlas in the adjacent `ref-idrive7-apps`
@@ -189,6 +207,12 @@ node tools/build.js --mgu-store ../../../mgu-store-ref
   animated gauge resources and compiles the readouts. `tools/preview.js`
   and `tools/gallery_preview.js` run the cluster layers and gallery
   draw commands to produce previews and `sim-out/collection.jpg`.
+- `tools/rail_profiles.js` holds the measured channel outlines and colours.
+  `tools/build_bars.js` combines these with the needle calibration and
+  printed ticks into `bar_speed.bin` and `bar_rpm.bin`. Rebuild both after
+  changing a plate or a scale. `src/bars.js` paints only changed regions
+  of the existing plates. The original `level` parameters still inform
+  the artwork generator for certain unlit tracks.
 - `src/car.js`, `src/cluster.js` and `src/themes.js` supply the readings,
   animate the instruments and control visibility. `src/gallery.js`
   manages both preview paths. `tools/gen_rhmi.js` builds the native page.

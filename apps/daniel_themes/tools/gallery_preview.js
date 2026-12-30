@@ -87,7 +87,7 @@ async function gallery() {
     label('enable', 'Turn theme on');
     label('apply', 'Apply theme');
     label('toggle', 'Cluster');
-    label('glow', 'Glow');
+    label('glow', 'Gauge fill', 26);
     label('wheelMenu','Wheel menu',25);
     label('wheel', 'Wheel menu ready', 22, '#8bf0cd', 'bold');
     const wheelText = {

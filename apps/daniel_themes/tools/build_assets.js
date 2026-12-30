@@ -15,6 +15,7 @@
  *   <theme>/glyphs.json[.gz]  readout characters at the target size, with a shadow
  *   <theme>/{native,preview}.png  sample cluster previews for the HMI
  *   gallery.json            pre-rendered type for the centre screen
+ *   <theme>/bar_{speed,rpm}.bin    calibrated fill coordinates and stencils
  *   <theme>/theme.json      what src/cluster.js needs of the theme
  *   themes.json, fonts/OFL-Barlow.txt
  *   rhmiData/.../images/themes_icon.png   the tile: a corner of the first theme's render
@@ -479,6 +480,7 @@ async function main() {
     fs.mkdirSync(path.join(OUT, 'fonts'), { recursive: true });
     fs.copyFileSync(path.join(FONTS, 'OFL-Barlow.txt'), path.join(OUT, 'fonts', 'OFL-Barlow.txt'));
     fs.mkdirSync(path.dirname(ICON), { recursive: true });
+    require('./build_bars.js').buildBars();
     await require('./preview.js').previews();
     await require('./build_picker.js').buildPicker();
     await require('./gallery_preview.js').gallery();

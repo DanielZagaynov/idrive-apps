@@ -406,28 +406,37 @@ async function waitForTheme(id, expectWheel) {
 const visible = () => Array.from(layers.values()).filter((l) => l.visible).length;
 const status = () => shown.themesStatus && shown.themesStatus.Text;
 const MPH = 1 / 0.621371;
-const { aim, levelBand, splitBand, BAND_PIECES } = require('../src/cluster.js');
+const { aim } = require('../src/cluster.js');
 const themeOf = (id) => JSON.parse(fs.readFileSync(path.join(APP, 'package', 'assets', id, 'theme.json'), 'utf8'));
 let theme = themeOf('christmas');
-/* The level band lit exactly up to value: every band pixel at or below it, none above. */
-let bands = {};
+// Verify the plate actually received by the renderer after partial uploads,
+// including full replay on reconnect and exact restoration when switched off.
 function levelAt(g, value) {
-    const pieces = bands[g] || (bands[g] = splitBand(levelBand(theme[g], theme.level), BAND_PIECES));
-    let wrong = 0, lit = 0, all = 0;
-    for (const b of pieces) {
-    const l = Array.from(layers.values()).find((q) => q.x === b.x && q.y === b.y && q.iw === b.w && q.ih === b.h);
-    if (!l) { fail(`no level layer for ${g}`); return; }
-    all += b.idx.length;
-    for (let k = 0; k < b.idx.length; k++) {
-        const a = l.img[b.idx[k] * 4 + 3], want = b.val[k] <= value ? b.rgba[b.idx[k] * 4 + 3] : 0;
-        if (Math.abs(b.val[k] - value) < 0.01) continue;   // exactly at the value: either is right
-        if (a !== want) wrong++;
-        if (a) lit++;
+    const ct = sdkApp._theme, bar = ct.bars[g], key = g === 'speed' ? 'plate' : 'plate2';
+    const layer = layers.get(ct.refs[key]), plate = theme.plates[g === 'speed' ? 0 : 1];
+    if (!bar || !layer || layer.x !== plate.x || layer.y !== plate.y) return fail('missing ' + g + ' plate');
+    if (!layer.img.equals(bar.pixels)) fail(theme.id + ' ' + g + ' plate pixels disagree on the wire at ' + value);
+    const actual = bar.q * theme[g].max / 65535;
+    if (Math.abs(actual - value) > (g === 'speed' ? .1 : 4)) fail(g + ' bar at ' + actual + ', expected ' + value);
+    if (value > 0 && !bar.count) fail(g + ' bar is empty');
+    if (!value) {
+        const original = decode(fs.readFileSync(path.join(pkgDir, 'assets', theme.id, plate.file)));
+        if (bar.count || !layer.img.equals(original.data)) fail(g + ' plate retained lit pixels');
     }
+}
+
+// The producer may have painted a new reading before the server's next
+// socket event. Require the exact settled value and the complete received
+// picture, with a deadline shorter than the signal expiry.
+async function waitForRpm(value) {
+    const ct = sdkApp._theme, bar = ct.bars.rpm, ref = ct.refs.plate2;
+    const q = Math.round(value * 65535 / theme.rpm.max);
+    const deadline = Date.now() + 2250;
+    while (Date.now() < deadline) {
+        if (bar.q === q && layers.has(ref) && layers.get(ref).img.equals(bar.pixels)) return;
+        await wait(20);
     }
-    if (wrong) fail(`${g} level at ${value}: ${wrong} of ${all} pixels wrong`);
-    if (value > 0 && !lit) fail(`${g} level at ${value}: nothing lit`);
-    return lit;
+    fail('Did not receive settled RPM plate at ' + value + ' (q=' + bar.q + ', expected ' + q + ')');
 }
 
 function needleAt(g, value) {
@@ -445,11 +454,9 @@ function textInk(box) {   // the readout layer at this box has some opaque pixel
     for (let i = 3; i < l.img.length; i += 4) if (l.img[i] > 128) n++;
     return n;
 }
-/* What a theme puts on the renderer: its plates, a level per scale, 2
- * needles, 2 hubs, its readouts. */
-const levelCount = () => 2 * BAND_PIECES;   // the glow, in pieces; the fuel and temperature gauges stay with it off
+// Speed and RPM are painted into the instrument plates.
 const fuelCount = (t) => (t.fuel ? 1 : 0) + (t.temp ? 1 : 0);   // the fuel and temperature gauges
-const layersFor = (t) => (t.plates || [1]).length + levelCount(t) + fuelCount(t) + (t.speed.digital?0:2) + (t.rpm.digital?0:2) + Object.keys(t.readouts).length;
+const layersFor = (t) => (t.plates || [1]).length + fuelCount(t) + (t.speed.digital?0:2) + (t.rpm.digital?0:2) + Object.keys(t.readouts).length;
 function step(title) { console.log(`  ${title}: status "${status()}", ${visible()}/${layers.size} layers visible, target ${targetState || '-'}`); }
 
 server.listen(PIPE, () => {
@@ -502,10 +509,32 @@ async function backgroundWheel(){
     await wait(180);
     if(!onDisplay || !sdkApp._pageVisible)fail('could not reopen native gallery');
     byName.ST_Themes_Main.emit('visible',{visible:false});
-    await wait(520);
+    // A delayed release from the previous target may arrive during page
+    // exit. Wait for page settlement and confirmed routing with fresh data.
+    drive(parked);
+    const exitBy = Date.now() + 2250;
+    while ((sdkApp._visible || !held || !sdkApp._canPick()) && Date.now() < exitBy) await wait(25);
     if(sdkApp._visible || !held || gpu.grabbing || gpu.visible || gpu.claims.length)fail('exit did not leave wheel alone');
     list();
     if(!sdkApp._theme.pickerRef)fail('menu unavailable after closing the gallery');
+    // Lose speed while that hidden-page menu is up, then restore only
+    // the sensor data. No further tile tap or manual routing request.
+    sdkApp._car.at.speedKmh = Date.now() - 4000;
+    sdkApp._applyGate();
+    if (held || sdkApp._theme.pickerRef || sdkApp._theme.shown) fail('hidden stale menu or overlay');
+    drive(parked);
+    await waitForTheme('tide', true);
+    if (sdkApp._visible || !held || gpu.grabbing || gpu.visible) fail('background recovery took over the display');
+    list();
+    if (!sdkApp._theme.pickerRef) fail('wheel did not recover on fresh parked data');
+    // The menu must not suspend the underlying RPM instrument. Inspect
+    // the actual patch stream while the application page is hidden.
+    theme = themeOf('tide');
+    const pickerRef = sdkApp._theme.pickerRef;
+    drive({rpm: 1500});
+    await waitForRpm(1500);
+    if (!layers.has(pickerRef) || !layers.get(pickerRef).visible) fail('lost parked menu during RPM change');
+    levelAt('rpm', 1500);
     sdkApp.emit('entryPointExecute',appDescription.application.entryPoints[0].uuid);
     await wait(150);
     g.act('wheelMenu');
@@ -515,6 +544,13 @@ async function backgroundWheel(){
     if(held || saved().theme!=='tide' || sdkApp._theme.pickerRef)fail('BMW mode accepted wheel input');
     await sdkApp._preview.close();
     g.close();
+    // Allow the final asynchronous drop message to reach the server.
+    drive(parked);
+    await waitForTheme('tide', false);
+    await waitForRpm(780);
+    if (layers.has(pickerRef) || visible() !== layersFor(theme)) fail('menu layer remained after wheel release');
+    levelAt('speed', 0);
+    levelAt('rpm', 780);
     step('background wheel, no centre screen takeover, movement, expiry, reopen and BMW release');
 }
 
@@ -730,17 +766,19 @@ async function run() {
     byName.themesGlow.emit('action', { row: 0 });
     await wait(500);
     step('glow turned off on the page');
-    if (visible() !== layers.size - levelCount(theme)) fail(`${visible()} of ${layers.size} layers visible with the glow off, expected all but the ${levelCount(theme)} levels`);
+    if (visible() !== layers.size) fail('turning off gauge fill hid instruments');
+    levelAt('speed', 0); levelAt('rpm', 0);
     saved = null;
     try { saved = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8')); } catch (e) { /* checked below */ }
     if (!saved || saved.glow !== false || saved.enabled !== true) fail(`settings.json after glow off: ${JSON.stringify(saved)}`);
-    if (shown.themesGlow.Text !== 'Turn glow on') fail(`glow button reads "${shown.themesGlow.Text}"`);
+    if (shown.themesGlow.Text !== 'Turn gauge fill on') fail(`glow button reads "${shown.themesGlow.Text}"`);
     console.log(`    ${snapshot('6-glow-off.png')}`);
     await wait(450);
     byName.themesGlow.emit('action', { row: 0 });
     await wait(500);
     step('glow turned on again');
-    if (visible() !== layers.size) fail('levels not visible after Turn glow on');
+    if (visible() !== layers.size || !sdkApp._theme.bars.speed.count || !sdkApp._theme.bars.rpm.count)
+        fail('gauge fill did not come back');
 
     /* every theme from the page: its own plate, needles, levels and readouts */
     const list = JSON.parse(fs.readFileSync(path.join(APP, 'package', 'assets', 'themes.json'), 'utf8')).themes;
@@ -753,7 +791,7 @@ async function run() {
         const pic=shown.themesPreview.Graphic;
         if (!pic || !handles.has(pic) || handles.size!==1 || !fs.readFileSync(pic).equals(fs.readFileSync(path.join(pkgDir,'assets',t.id,'native.png')))) fail('wrong native preview: '+t.id);
         byName.themesApply.emit('action',{row:0});
-        theme = themeOf(t.id); bands = {};
+        theme = themeOf(t.id);
         drive({ speedKmh: 90 * MPH, rpm: 5500, stage: 'D', gearWire: 6 });
         await waitForTheme(t.id, false);
         step(`picked ${theme.name} at 90 mph, 5,500 rpm`);
@@ -775,12 +813,9 @@ async function run() {
     drive({ speedKmh: 50 * MPH, rpm: 2000, stage: 'D', gearWire: 4 });
     await wait(600);
 
-    // Glow is expendable. Losing the speed readout must release the overlay.
+    // Losing the speed readout must release the overlay.
     const cr=sdkApp._theme;
     const refuse=ref=>sockets.forEach(sock=>sendJson(sock,{ev:'error',op:'layer',ref,reason:'memory'}));
-    refuse(cr.refs.level_speed0);
-    await wait(120);
-    if(!visible()) fail('optional glow failure hid instruments');
     refuse(cr.refs.text_speed);
     await wait(350);
     if(visible() || !/could not load/.test(status())) fail('essential layer failure left incomplete instruments visible');
@@ -791,7 +826,7 @@ async function run() {
     if (stats.hellos <= hellos) fail('the client did not reconnect');
     if (layers.size !== layersFor(theme) || !Array.from(layers.values()).every((l) => l.have)) fail('layers or their pixels not made again after the restart');
     if (visible() !== layers.size || targetState !== 'shown') fail('not shown again after the restart');
-    needleAt('speed', 50);
+    needleAt('speed', 50); levelAt('speed', 50); levelAt('rpm', 2000);
     console.log('    '+snapshot('5-after-restart-50mph.png'));
     await sdkApp._preview.close();
     sdkApp._gallery.close();

@@ -85,11 +85,11 @@ function checkTheme(th) {
         const normalCount = Object.keys(ct.refs).length;
         assert(ct.showPicker(cat, cat.indexOf(th), th.id));
         const menu = ct.pickerRef;
-        assert(menu && !ct.refs.level_rpm0 && ct.refs.level_speed0 && ct.refs.level_fuel && ct.refs.level_temp);
+        assert(menu && ct.bars.rpm && ct.bars.speed && ct.refs.plate2 && ct.refs.plate && ct.refs.level_fuel && ct.refs.level_temp);
         assert(ct.showPicker(cat, (cat.indexOf(th)+1)%cat.length, th.id));
         assert.strictEqual(ct.pickerRef, menu, 'scroll allocated an extra menu layer');
         ct.cr.emit('refused', 'image', menu, 'memory');
-        assert(!ct.pickerRef && !ct.blocked && ct.shown && ct.refs.level_rpm0);
+        assert(!ct.pickerRef && !ct.blocked && ct.shown && ct.bars.rpm.count > 0);
         assert.strictEqual(Object.keys(ct.refs).length, normalCount);
         ct.update(signal);
         const fuel = ct.levels.fuel,
@@ -123,10 +123,8 @@ function checkTheme(th) {
         assert.strictEqual(ct.readouts.range.text, '---');
         assert.strictEqual(ct.readouts.rpm.text, '');
         if (!t.rpm.digital) assert(!ct.cr.layers[ct.refs.needle_rpm - 1].visible);
-        const glow = Object.keys(ct.refs).find((k) => k.indexOf('level_speed') === 0);
-        assert(glow);
-        ct.cr.emit('refused', 'image', ct.refs[glow], 'memory');
-        assert(ct.shown && !ct.blocked, 'Glow failure hid instruments');
+        assert(!ct.bars.speed.count && !ct.bars.rpm.count, 'Gauge fill remained on');
+        assert.deepStrictEqual(Object.keys(ct.levels).sort(), ['fuel', 'temp']);
         let error;
         ct.on('failure', (msg) => {
             error = msg;
