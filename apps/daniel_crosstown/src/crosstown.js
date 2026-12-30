@@ -3,6 +3,7 @@ const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
 const logging = require('oap-sdk/src/logging/logging');
 const sdk = require('oap-sdk/src/someip/someipBuilders');
 const { Monitor, Observer } = require('./monitor.js');
+const torque = require('./torque.js');
 const logger = logging.getSDKLogger();
 const MAIN = 'ST_Crosstown_Main';
 const C = {
@@ -10,6 +11,7 @@ const C = {
     state: 'crosstownState',
     wheel: 'crosstownWheel',
     gas: 'crosstownGas',
+    torque: 'crosstownTorque',
     more: 'crosstownMore',
     reset: 'crosstownReset'
 };
@@ -35,6 +37,7 @@ class Crosstown extends OnlineApp {
             this._stopping = true;
             clearTimeout(this._hideTimer);
             clearInterval(this._tick);
+            this._stopLookup();
             this._observer.close();
             Promise.resolve()
                 .then(() => this.destroyBundles())
@@ -55,7 +58,27 @@ class Crosstown extends OnlineApp {
             this._components[name] = rhmi.getByName(name);
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
+        this._bind(C.torque, () => {
+            if (this._lookupPages) {
+                this._lookupPages.shift();
+                if (!this._lookupPages.length) this._stopLookup();
+            } else if (this._cancelLookup) this._stopLookup();
+            else {
+                this._detail = null;
+                this._signals = null;
+                this._cancelLookup = torque.lookup((error, data) => {
+                    this._cancelLookup = null;
+                    if (!this._visible || this._stopping) return;
+                    this._lookupPages = torque.pages(error, data);
+                    const passive = this._monitor.passivePage();
+                    if (passive) this._lookupPages.unshift(passive);
+                    this._render(true);
+                });
+            }
+            this._render(true);
+        });
         this._bind(C.more, () => {
+            this._stopLookup();
             if (!this._detail) {
                 this._detail = this._monitor.inputSnapshot();
                 this._signals = this._monitor.snapshot();
@@ -66,6 +89,7 @@ class Crosstown extends OnlineApp {
             this._render(true);
         });
         this._bind(C.reset, () => {
+            this._stopLookup();
             this._monitor.clearCounts();
             this._detail = null;
             this._signals = null;
@@ -158,6 +182,7 @@ class Crosstown extends OnlineApp {
             this._tick = setInterval(() => this._render(false), 250);
         } else {
             clearInterval(this._tick);
+            this._stopLookup();
             this._observer.close();
             this._detail = false;
             this._signals = null;
@@ -218,13 +243,35 @@ class Crosstown extends OnlineApp {
         }
     }
 
+    _stopLookup() {
+        if (this._cancelLookup) this._cancelLookup();
+        this._cancelLookup = null;
+        this._lookupPages = null;
+    }
     _render(force) {
-        const rows = this._monitor.rows(this._detail);
+        const screen = this._lookupPages
+            ? this._lookupPages[0]
+            : this._cancelLookup
+              ? [
+                    'Checking torque names',
+                    'Reading local catalog',
+                    'Leave controls untouched',
+                    'No vehicle commands sent'
+                ]
+              : this._detail;
+        const rows = this._monitor.rows(screen);
         rows.push(
             this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
-            'Reset sample counts'
+            'Reset sample counts',
+            this._lookupPages
+                ? this._lookupPages.length > 1
+                    ? 'Next result'
+                    : 'Back to overview'
+                : this._cancelLookup
+                  ? 'Cancel lookup'
+                  : 'Check steering torque'
         );
-        [C.status, C.state, C.wheel, C.gas, C.more, C.reset].forEach((id, i) => {
+        [C.status, C.state, C.wheel, C.gas, C.more, C.reset, C.torque].forEach((id, i) => {
             const comp = this._components[id],
                 line = rows[i];
             if (!comp || (!force && this._sent[id] === line)) return;

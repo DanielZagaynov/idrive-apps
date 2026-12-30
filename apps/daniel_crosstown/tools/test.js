@@ -26,7 +26,7 @@ const ready = {
     parkBrake: 2,
     speed: 0,
     rpm: 0,
-    angle: -50,
+    angle: 0xcd7f,
     gas: 123
 };
 function load(extra) {
@@ -80,10 +80,10 @@ hidden();
 load();
 m.put('gas', 4001);
 assert(m.rows(false)[3].includes('invalid'));
-assert.strictEqual(decode('angle', 65530), -6);
+assert.strictEqual(decode('angle', 0xf97f), -6);
 assert.strictEqual(decode('angle', 32767), null);
 assert.strictEqual(decode('gas', 4000), 4000);
-load({ angle: null, alternate: 5 });
+load({ angle: null, alternate: 32772 });
 assert(m.rows(false)[2].includes('5 raw'));
 m.clearCounts();
 assert.strictEqual(m.count('alternate'), 0);
@@ -95,10 +95,10 @@ assert.strictEqual(m.samples.gas.peak, 20);
 m.reset();
 m.put('rpm', 65535);
 m.put('parkBrake', undefined);
-for (let i = 0; i < 1000; i++) m.put('angle', -6);
+for (let i = 0; i < 1000; i++) m.put('angle', 0xf97f);
 assert.strictEqual(m.inputSnapshot()[0], 'Wheel A: 1000 valid / span 0');
-m.put('angle', 4);
-m.put('alternate', 2);
+m.put('angle', 0x0380);
+m.put('alternate', 32769);
 assert.strictEqual(m.inputSnapshot()[0], 'Wheel A: 1001 valid / span 10');
 assert.strictEqual(m.inputSnapshot()[1], 'Wheel B: 1 valid / span 0');
 assert(m.inputSnapshot()[3].includes('no member'));
@@ -115,6 +115,10 @@ load({ engine: null });
 hidden();
 load({ engine: 1 });
 hidden();
+assert.strictEqual(decode('alternate', 32767), 0);
+assert.strictEqual(decode('angle', 0xff7f), 0);
+assert.strictEqual(decode('alternate', 65535), null);
+assert.strictEqual(decode('angle', 65535), null);
 const settle = () => new Promise((r) => setImmediate(r));
 async function race() {
     let resolve, send;

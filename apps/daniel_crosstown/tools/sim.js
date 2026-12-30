@@ -190,7 +190,7 @@ async function run() {
     assert.strictEqual(Object.keys(sinks).length, 10);
     sinks.stage('P');
     sinks.state('WOHNEN');
-    sinks.angle(65530);
+    sinks.angle(0xf97f);
     sinks.gas(800);
     rhmi.emit('restoreHmi');
     await settle();
@@ -223,7 +223,7 @@ async function run() {
     sinks.rpm(65535);
     sinks.parkBrake('NICHT_CODIERT');
     sinks.speed(0);
-    for (let i = 0; i < 100; i++) sinks.angle(i % 4);
+    for (let i = 0; i < 100; i++) sinks.angle(((255 - (i % 4)) << 8) | 127);
     press('crosstownMore');
     await settle();
     page('Invalid RPM and parking brake');
@@ -231,6 +231,29 @@ async function run() {
     expect('crosstownState', 'Text', 'Wheel B: no packets');
     expect('crosstownWheel', 'Text', 'Gas: no packets');
     expect('crosstownGas', 'Text', 'RPM bad 65535 / park brake bad NICHT_CODIERT');
+    const torque = require('../src/torque');
+    torque.lookup = (done) => {
+        setImmediate(() =>
+            done(null, {
+                results: [{ iface: 'de.bmw.chassis.Demo', field: 'test', member: 'driverTorque', mode: 'event' }]
+            })
+        );
+        return () => {};
+    };
+    press('crosstownTorque', true);
+    await settle();
+    expect('crosstownStatus', 'Text', 'Possible torque 1/1 - event');
+    expect('crosstownGas', 'Text', 'driverTorque');
+    press('crosstownTorque');
+    await settle();
+    expect('crosstownTorque', 'Text', 'Check steering torque');
+    torque.lookup = (done) => {
+        setImmediate(() => done('Access denied'));
+        return () => {};
+    };
+    press('crosstownTorque');
+    await settle();
+    expect('crosstownStatus', 'Text', 'Torque lookup: Access denied');
     openState.emit('visible', { visible: false });
     await new Promise((r) => setTimeout(r, 200));
     assert.deepStrictEqual(problems, []);

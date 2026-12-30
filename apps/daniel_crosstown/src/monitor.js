@@ -1,5 +1,6 @@
 'use strict';
 // Pure input observer. No vehicle commands, diagnostics, networking or storage.
+const { candidate } = require('./torque.js');
 const fields = {
     'de.bmw.infotainment.vehicle.Vehicle2': { statusCarSpeed2: ['speed', 'speedVehicleCentreOfGravity', true] },
     'de.bmw.infotainment.vehicle.CDS': {
@@ -53,8 +54,11 @@ function decode(key, x) {
     if (!Number.isInteger(x)) return null;
     if (key === 'angle' || key === 'alternate') {
         if (x < -32768 || x > 65535) return null;
-        const signed = x > 32767 ? x - 65536 : x;
-        return Math.abs(signed) <= 20478 ? signed : null;
+        // ID7 Live Data reference: A swaps bytes, B uses native order.
+        // Keep counts relative to nominal center. Scaling is provisional.
+        const raw = key === 'angle' ? ((x & 255) << 8) | ((x >>> 8) & 255) : x & 65535;
+        const centered = raw - 32767;
+        return Math.abs(centered) <= 20478 ? centered : null;
     }
     if (key === 'gas') return x >= 0 && x <= 4000 ? x : null;
     return x >= 0 && x < 65535 ? x : null;
@@ -66,9 +70,34 @@ class Monitor {
         this.reset();
     }
     reset() {
+        this.passive = null;
         this.samples = Object.create(null);
     }
+    observeSteering(key, v) {
+        if (!v || typeof v !== 'object') return;
+        // Consider numeric members only in our two pre-existing angle notifications.
+        const name = Object.keys(v).find((k) => candidate('SteeringAngle', k) && Number.isFinite(v[k]));
+        if (!name) return;
+        if (!this.passive) this.passive = { key, name, count: 0, low: v[name], high: v[name] };
+        const p = this.passive;
+        if (p.key !== key || p.name !== name) return;
+        p.count++;
+        p.low = Math.min(p.low, v[name]);
+        p.high = Math.max(p.high, v[name]);
+    }
+    passivePage() {
+        const p = this.passive;
+        return p
+            ? [
+                  'Unverified member: wheel ' + (p.key === 'angle' ? 'A' : 'B'),
+                  p.name.slice(0, 60),
+                  p.count + ' numeric / span ' + (p.high - p.low),
+                  'Units and meaning unverified'
+              ]
+            : null;
+    }
     clearCounts() {
+        this.passive = null;
         ['angle', 'alternate', 'gas'].forEach((k) => {
             delete this.samples[k];
         });
@@ -189,7 +218,7 @@ class Monitor {
             return [status, summary, 'Live inputs hidden', 'No game or cluster output'];
         }
 
-        const angle = read('angle') !== null || !this.samples.alternate ? 'angle' : 'alternate';
+        const angle = read('alternate') !== null || !this.samples.angle ? 'alternate' : 'angle';
         const line = (name, k) => {
             const s = this.samples[k],
                 val = read(k);
@@ -259,6 +288,8 @@ class Observer {
                     const accept = (v) => {
                         if (!this.active) return;
                         revision++;
+                        if (spec[0] === 'angle' || spec[0] === 'alternate')
+                            this.monitor.observeSteering(spec[0], v);
                         this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);
                     };
                     if (typeof a.subscribe === 'function') {
