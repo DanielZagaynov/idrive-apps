@@ -34,6 +34,8 @@ const startup = process.argv.indexOf('--startup') >= 0;
 const earlyTap = process.argv.indexOf('--early-tap') >= 0;
 const slowHmi = process.argv.indexOf('--slow-hmi') >= 0;
 const silentEntry = process.argv.indexOf('--silent-entry') >= 0;
+const scenario = (process.argv.find(s => s.indexOf('--case=') === 0) || '').slice(7);
+let openCount = 0, mapCount = 0, initCount = 0, onDisplay = false;
 const OUT = path.join(APP, 'sim-out');
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\daniel_themes_sim_${process.pid}` : path.join(os.tmpdir(), `daniel_themes_sim_${process.pid}.sock`);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'themes-sim-'));
@@ -271,16 +273,34 @@ rhmi.getResourceBundle=()=>({
 });
 rhmi.flush=()=>Promise.resolve();
 const entryStates = {};
-rhmi.getByName = (n) => byName[n] || null;
-rhmi.mapEntryState = (uuid, st) => { entryStates[uuid] = st; return Promise.resolve(); };
+let screenQueries = 0;
+rhmi.getByName = n => {
+    if (scenario === 'busy-screen' && ++screenQueries <= 3) throw new Error('No UI description yet');
+    return byName[n] || null;
+};
+rhmi.mapEntryState = (uuid, st) => {
+    mapCount++;
+    if (scenario === 'busy-map' && mapCount === 1) return Promise.reject(new Error('INVALID_UUID'));
+    entryStates[uuid] = st;
+    return Promise.resolve();
+};
 rhmi.openEntryState = (uuid) => {
-    if (silentEntry) return new Promise(()=>{});
+    openCount++;
+    if (silentEntry || scenario === 'cancel') return new Promise(()=>{});
+    if (scenario === 'retry' && mapCount < 2) return Promise.reject(new Error('INVALID_COMPONENTID'));
     const st = entryStates[uuid];
     if (st && !pushed.has(st.name)) openedBlank.push(st.name);
-    if (st) st.emit('visible', { visible: true });
+    if (st) {
+        onDisplay = true;
+        if (scenario === 'stack') rhmi.emit('applicationStackChanged', {ROOT_APP:[st.getId()]});
+        else st.emit('visible', { visible: true });
+    }
     return Promise.resolve();
 };
 rhmi.openState = name => {
+    openCount++;
+    if (scenario === 'retry' && mapCount < 2) return Promise.reject(new Error('INVALID_COMPONENTID'));
+    onDisplay = true;
     if (!pushed.has(name)) openedBlank.push(name);
     byName[name].emit('visible', {visible:true});
     return Promise.resolve();
@@ -293,6 +313,8 @@ class OnlineApp extends EventEmitter {
     constructor() {
         super(); sdkApp = this;
         this.rhmiApplication = rhmi; this.appDescription = appDescription; this.startReason = startup && !earlyTap ? 'ENTRY_POINT' : 'AUTOSTART';
+        if (scenario) this.startReason = 'AUTOSTART';
+        if (scenario === 'late-screen') this.rhmiApplication = null;
         this._initialized = false; this._appStatusService = null;
     }
     start() {
@@ -304,7 +326,12 @@ class OnlineApp extends EventEmitter {
         });
         return Promise.resolve();
     }
-    initialized() { this._initialized = true; return Promise.resolve(); }
+    initialized() {
+        initCount++;
+        this._initialized = true;
+        if (scenario === 'pending-init') return new Promise(()=>{});
+        return Promise.resolve();
+    }
     getAppId() { return manifest.id; }
     registerActive() { reports.push('active'); return Promise.resolve(); }
     registerHmiVisible() { reports.push('visible'); return Promise.resolve(); }
@@ -414,9 +441,39 @@ server.listen(PIPE, () => {
 
 async function startOnly() {
     const start=Date.now();
+    const entry=appDescription.application.entryPoints[0].uuid;
+    if (scenario) {
+        await wait(120);
+        if (onDisplay || openCount) fail('background launch took over the screen');
+        if (scenario === 'visibility') sdkApp.emit('changeVisibility', {visible:true, reason:'ENTRY_POINT'});
+        else sdkApp.emit('entryPointExecute',entry);
+        if (scenario === 'late-screen') {
+            await wait(160);
+            sdkApp.rhmiApplication = rhmi;
+        }
+        if (scenario === 'cancel') {
+            await wait(100);
+            sdkApp.emit('changeVisibility',{visible:false});
+            await wait(1800);
+            if(onDisplay || openCount!==1 || sdkApp._visible) fail('returned to the page after leaving');
+            return;
+        }
+    }
     while (!(sdkApp && sdkApp._pageVisible && shown.themesPreview.Graphic) && Date.now()-start<3200) await wait(40);
-    step('cold launch after '+(Date.now()-start)+' ms');
-    if(!sdkApp._pageVisible || !shown.themesPreview.Graphic || openedBlank.length) fail('tile did not open a populated gallery');
+    if (scenario === 'reentry') {
+        for (const event of ['hide','empty','missed']) {
+            onDisplay = false;
+            if (event==='hide') sdkApp.emit('changeVisibility',{visible:false});
+            if (event==='empty') rhmi.emit('applicationStackChanged',{});
+            if(event!=='missed' && (sdkApp._pageVisible || sdkApp._visible)) fail('page still marked visible after '+event);
+            sdkApp.emit('entryPointExecute',entry);
+            await wait(100);
+            if (!onDisplay) fail('tile did nothing on return from BMW apps list after '+event);
+        }
+    }
+    if (initCount !== 1) fail('initialized called '+initCount+' times');
+    step((scenario || 'cold launch')+' after '+(Date.now()-start)+' ms');
+    if(!onDisplay || !sdkApp._pageVisible || !shown.themesPreview.Graphic || openedBlank.length) fail('tile did not open a populated gallery');
     if(!sdkApp._initialized || availability!=='ENABLED' || reports.indexOf('visible')<0) fail('startup never reported visible');
     if(!pushedAtEnable) fail('tile enabled before accepting page resources');
     if(sdkApp._preview) await sdkApp._preview.close();

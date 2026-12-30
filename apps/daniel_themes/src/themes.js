@@ -41,6 +41,16 @@ const CLUSTER_AFTER_MS = 20000;         // the theme starts by then even if the 
 const PUSH_MS = 950;                    // one bounded attempt to send the native rows
 const HIDE_SETTLE_MS = 300;            // a page hidden this long (not shown again meanwhile) counts as gone
 
+// A single unanswered SDK request must not prevent a later tile press.
+function bounded(name, call, ms) {
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(name + ' timed out')), ms);
+    });
+    return Promise.race([Promise.resolve().then(call), timeout])
+        .then(v => { clearTimeout(timer); return v; }, e => { clearTimeout(timer); throw e; });
+}
+
 /* Where the app keeps its files: next to its installed package on the car;
  * THEMES_DATA / THEMES_ASSETS for tools/sim.js. */
 const DATA_DIR = process.env.THEMES_DATA || path.join(__dirname, '..', '..', 'data');
@@ -128,7 +138,12 @@ class Themes extends OnlineApp {
             if (this._visible && this._pageReady) this._reportVisible();
             else this._reportActive();
         });
-        this.on('changeVisibility', (data) => { if (data && data.visible === false) this._setVisible(false); });
+        this.on('changeVisibility', (data) => {
+            if (!data) return;
+            if (data.visible === false) this._setVisible(false);
+            else if (isTrue(data.visible) && !this._visible &&
+                (!data.reason || FOREGROUND_REASONS.indexOf(data.reason) >= 0)) this._open(this._entryUuid);
+        });
         /* The page and the tile first: until the entry point is ENABLED and
          * MainApp told the app is initialized, the HMI shows "Loading app".
          * The theme (seconds of the car's CPU and most of the app's memory)
@@ -139,7 +154,8 @@ class Themes extends OnlineApp {
             this._loadThemeList();
             let started = false;
             const startCluster = () => { if (!started && !this._stopping) { started = true; this._startCluster(); } };
-            this._setupHmi()
+            this._booted = true;
+            Promise.resolve().then(() => this._setupHmi())
                 .catch((err) => logger.error(`themes HMI setup failed: ${err && err.message}`))
                 .then(() => setTimeout(startCluster, this._visible ? 350 : 0));
             setTimeout(startCluster, CLUSTER_AFTER_MS);
@@ -416,13 +432,46 @@ class Themes extends OnlineApp {
         this._render(true);
     }
 
-    _setupHmi() {
-        if (!this.rhmiApplication) {
-            return this.initialized();     // started in the background: no page this time
+    _notifyReady() {
+        if (!this._initNotice) {
+            this._initNotice = bounded('initialized', () => this.initialized(), 850)
+                .catch(e => logger.warn('MainApp initialization: ' + e.message));
         }
+        return this._initNotice;
+    }
+
+    // An autostart can have the instrument panel but no HMI objects yet.
+    // Recheck on a foreground request without starting the cluster twice.
+    _screen() {
+        try { return this.rhmiApplication && this.rhmiApplication.getByName(MAIN); }
+        catch (e) { return null; } // SDK still constructing the HMI
+    }
+
+    _waitForScreen() {
+        if (!this._booted || this._main || this._screenTimer || this._stopping) return;
+        let attempts = 0;
+        const check = () => {
+            this._screenTimer = null;
+            if (this._stopping || this._main) return;
+            if (this._screen()) {
+                Promise.resolve().then(() => this._setupHmi())
+                    .catch(err => logger.warn('Late HMI: ' + err.message));
+            } else if (++attempts < 40) this._screenTimer = setTimeout(check, 250);
+            else logger.warn('Waiting for an iDrive page on next tap');
+        };
+        this._screenTimer = setTimeout(check, 80);
+    }
+
+    _setupHmi() {
+        if (this._stopping || this._main) return Promise.resolve();
         const rhmi = this.rhmiApplication;
-        this._main = rhmi.getByName(MAIN);
-        if (!this._main) return Promise.reject(new Error(`uiDescription has no ${MAIN}`));
+        this._main = this._screen();
+        if (!this._main) {
+            if (this._startedForeground() && !this._pendingEntry) this._pendingEntry = true;
+            this._waitForScreen();
+            return this._notifyReady();
+        }
+        clearTimeout(this._screenTimer);
         Object.keys(C).forEach((key) => {
             const name = C[key];
             this._components[name] = rhmi.getByName(name);
@@ -433,12 +482,12 @@ class Themes extends OnlineApp {
         ['apply', 'toggle', 'glow'].forEach((action) => this._bind(action, () => this._action(action)));
         if (this._assets && this._themes.length) {
             if (this._components[C.preview]) this._preview = new NativePreview(rhmi,this._components[C.preview],this._assets,logger);
-            this._gallery = new Gallery(this._assets,logger,() => this._galleryState(),
-                (action,step) => this._action(action,step), () => this._render(true));
-            this._gallery.gpu.on('state', s => { if (!s.onScreen || !s.front) this._leavePicker(); });
-            this._gallery.gpu.on('close', () => this._leavePicker());
-            this._gallery.gpu.on('closed', () => this._leavePicker());
-            this._gallery.gpu.on('renderer-error', () => this._leavePicker());
+            try {
+                this._gallery = new Gallery(this._assets,logger,() => this._galleryState(),
+                    (action,step) => this._action(action,step), () => this._render(true));
+                this._gallery.gpu.on('state', s => { if (!s.onScreen || !s.front) this._leavePicker(); });
+                ['close','closed','renderer-error'].forEach(e => this._gallery.gpu.on(e, () => this._leavePicker()));
+            } catch (e) { logger.warn('Native controls only: ' + e.message); }
         }
         rhmi.on('userEvent', (ev) => {
             const entry = ev && this._actionById[Number(ev.sourceId)];
@@ -452,15 +501,12 @@ class Themes extends OnlineApp {
             if (this._preview) this._preview.id = null;
             this._pushPage().then(() => this._render(true));
         });
-        rhmi.on('applicationStackChanged', (stack) => {
-            if (!stack || typeof stack !== 'object' || !Object.keys(stack).length) return;
-            this._setVisible(Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP'));
-        });
-        this._main.on('visible', (ev) => {
+        const page = visible => {
             clearTimeout(this._hideTimer);
-            this._pageVisible = isTrue(ev && ev.visible);
+            this._pageVisible = visible;
             if (this._pageVisible) {
                 clearTimeout(this._openTimer);
+                this._openingPage = false;
                 this._setVisible(true);
                 this._render(true);
                 this._prepareGallery();
@@ -469,15 +515,29 @@ class Themes extends OnlineApp {
                 if (this._gallery) this._gallery.show(false);
                 this._hideTimer = setTimeout(() => this._setVisible(false), HIDE_SETTLE_MS);
             }
+        };
+        this._main.on('visible', ev => page(isTrue(ev && ev.visible)));
+        rhmi.on('applicationStackChanged', stack => {
+            if (!stack || typeof stack !== 'object') return;
+            if (!Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) {
+                // A transition can briefly have no states while opening.
+                if (!this._openingPage) this._setVisible(false);
+                return;
+            }
+            const root = stack.ROOT_APP;
+            if (Array.isArray(root) && this._main.getId && root.some(id => Number(id) === Number(this._main.getId()))) {
+                if (!this._pageVisible || this._openingPage) page(true);
+            } else this._setVisible(true);
         });
 
         const foreground = this._startedForeground();
         return this._pushPage()
             .then(() => this._pagePushed ? undefined : this._pushPage())
             .then(() => this._registerEntryPoint())
+            .catch(e => logger.warn('Tile registration: ' + e.message))
             .then(() => {
                 if (foreground || this._pendingEntry) this._reportActive();
-                return this.initialized();
+                return this._notifyReady();
             })
             .then(() => {
                 if (this._stopping) return;
@@ -487,7 +547,7 @@ class Themes extends OnlineApp {
                 // the entry before mapEntryState. Preserve either request.
                 const last = this._pendingEntry || (this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid());
                 this._pendingEntry = null;
-                const entry = last || (foreground && !this._pageVisible && this._entryUuid);
+                const entry = last || (foreground && !this._pageVisible && (this._entryUuid || true));
                 if (entry) this._open(entry);
                 else this._render(true);
             });
@@ -536,21 +596,36 @@ class Themes extends OnlineApp {
     }
 
     _startedForeground() {
-        const data = this.getVisibilityData && this.getVisibilityData();
+        let data;
+        try { data = this.getVisibilityData && this.getVisibilityData(); }
+        catch (e) { logger.warn('No visibility data yet'); }
         const reason = (data && data.reason) || this.startReason;
         return FOREGROUND_REASONS.indexOf(reason) >= 0;
     }
 
     _registerEntryPoint() {
-        const described = (this.appDescription && this.appDescription.application.entryPoints) || [];
-        const ours = this.getEntryPoints().find((ep) => described.some((d) => d.uuid === ep.getDescription().uuid));
-        if (!ours) return Promise.reject(new Error('no entry point handed over by the manager'));
-        const description = ours.getDescription();
-        this._entryUuid = description.uuid;
-        return ours.init()
-            .then(() => this.rhmiApplication.mapEntryState(description.uuid, this._main))
-            .then(() => ours.setAvailability('ENABLED'))
-            .then(() => logger.info(`entry point ${description.name} ENABLED`));
+        const descriptions = (this.appDescription && this.appDescription.application.entryPoints) || [];
+        if (descriptions.length) this._entryUuid = descriptions[0].uuid;
+        // The manager can finish handing over the entry after the screen
+        // exists. Retry the failed step without a second successful init.
+        let ours, ready = false, mapped = false;
+        const register = attempt => bounded('tile', () => {
+            if (!ours) ours = this.getEntryPoints().find(ep => descriptions.some(d => d.uuid === ep.getDescription().uuid));
+            if (!ours) throw new Error('No entry point from the manager');
+            this._entryUuid = ours.getDescription().uuid;
+            return Promise.resolve(ready ? null : ours.init()).then(() => {
+                ready = true;
+                if (!mapped) return this.rhmiApplication.mapEntryState(this._entryUuid, this._main);
+            }).then(() => {
+                mapped = true;
+                return ours.setAvailability('ENABLED');
+            });
+        }, 1250).catch(e => {
+            if (attempt || this._stopping) throw e;
+            logger.warn('Retrying tile: ' + e.message);
+            return new Promise(resolve => setTimeout(resolve, 240)).then(() => register(1));
+        });
+        return register(0).then(() => logger.info('Cluster Themes tile enabled'));
     }
 
     _reportActive() {
@@ -563,7 +638,13 @@ class Themes extends OnlineApp {
     /* The page shown or gone, reported to MainApp as the Store app does: the
      * HMI's "Loading app" waits for an opened app to report itself visible. */
     _setVisible(visible) {
-        if (this._stopping || this._visible === visible) return;
+        if (this._stopping) return;
+        if (!visible) {
+            this._pendingEntry = null;
+            this._pageVisible = false;
+            this._openingPage = false;
+        }
+        if (this._visible === visible) return;
         this._visible = visible;
         if (!visible) {
             this._openRequest++;
@@ -593,36 +674,60 @@ class Themes extends OnlineApp {
 
     _open(uuid) {
         if (this._stopping) return Promise.resolve();
-        if (!this._pageReady) {
+        logger.info('Cluster Themes open: ' + (this._pageReady ? 'page ready' : this._main ? 'setting up page' : 'waiting for screen'));
+        if (!this._pageReady || !this.rhmiApplication) {
             this._pendingEntry = uuid || true;
+            this._waitForScreen();
             return Promise.resolve();
         }
-        if (!this.rhmiApplication) return Promise.resolve();
+        // A stale "visible" bit is not proof that the page is still in
+        // front. Always ask the HMI to open the mapped state on a tile tap.
         const request = ++this._openRequest;
+        const rhmi = this.rhmiApplication;
+        const entry = typeof uuid === 'string' ? uuid : this._entryUuid;
         clearTimeout(this._openTimer);
-        this._index = Math.max(0,this._themes.findIndex((t)=>t.id === this._settings.theme));
+        clearTimeout(this._hideTimer);
+        this._openingPage = true;
+        this._index = Math.max(0,this._themes.findIndex(t => t.id === this._settings.theme));
         if (this._visible) this._reportVisible();
         else this._setVisible(true);
-        if (this._pageVisible) {
-            this._render(true);
-            this._prepareGallery();
-            return Promise.resolve();
-        }
-        const current = () => this._visible && !this._stopping && request === this._openRequest;
-        let retried = false;
-        const fallback = () => {
-            if (!current() || this._pageVisible || retried || typeof this.rhmiApplication.openState !== 'function') return;
-            retried = true;
-            Promise.resolve().then(() => this.rhmiApplication.openState(MAIN))
-                .catch(err => logger.warn('Native page retry failed: ' + err.message));
-        };
-        return this._pushPage()
-            .then(() => {
+        const current = () => this._openingPage && this._visible && !this._stopping && request === this._openRequest;
+        const attempt = n => {
+            if (!current()) return;
+            if (n >= 3) {
+                logger.warn('No page shown after tile, direct state and remap');
+                this._setVisible(false);
+                return;
+            }
+            let next = false;
+            const retry = delay => {
+                if (next || !current()) return;
+                next = true;
+                clearTimeout(this._openTimer);
+                this._openTimer = setTimeout(() => attempt(n + 1), delay);
+            };
+            // The last attempt rebuilds a mapping lost on an HMI restart.
+            const prepare = n === 2 && entry ? bounded('remap', () => rhmi.mapEntryState(entry, this._main), 800)
+                .catch(e => logger.warn('Remap: ' + e.message))
+                .then(() => {
+                    if (!current()) return;
+                    this._pagePushed = false;
+                    return this._pushPage();
+                }) : this._pushPage();
+            return prepare.then(() => {
                 if (!current()) return;
-                this._openTimer = setTimeout(fallback, 1200);
-                return this.rhmiApplication.openEntryState(typeof uuid === 'string' ? uuid : this._entryUuid);
-            })
-            .catch(err => { logger.warn('openEntryState failed: ' + err.message); fallback(); });
+                // Populate the native controls before opening. Image handles
+                // are created only after the page actually becomes visible.
+                this._render(true);
+                this._openTimer = setTimeout(() => retry(0), 950);
+                if ((!entry || n === 1) && typeof rhmi.openState === 'function') return rhmi.openState(MAIN);
+                return rhmi.openEntryState(entry);
+            }).catch(e => {
+                logger.warn('Open page attempt ' + (n + 1) + ': ' + e.message);
+                retry(360);
+            });
+        };
+        return attempt(0);
     }
 
     _bind(action, handler) {
@@ -673,17 +778,18 @@ class Themes extends OnlineApp {
         this._write(C.previous, BUTTON_CELL, '<   ' + this._themes[wrap(this._index-1,n)].name);
         this._write(C.next, BUTTON_CELL, '>   ' + this._themes[wrap(this._index+1,n)].name);
         if (this._gallery && this._gallery.shown) this._gallery.paint(step);
-        else if (this._visible && this._preview) this._preview.show(t.id);
+        else if (this._visible && this._pageVisible && this._preview) this._preview.show(t.id);
     }
 
     _write(name, cell, text) {
         const comp = this._components[name];
         if (!comp) return;
-        Promise.resolve(comp.setValue(0, cell, text, 'Text'))
+        Promise.resolve().then(() => comp.setValue(0, cell, text, 'Text'))
             .catch((err) => logger.warn(`write ${name}.${cell} failed: ${err && err.message}`));
     }
 
     _stop(reason) {
+        clearTimeout(this._screenTimer);
         clearTimeout(this._openTimer);
         clearTimeout(this._galleryTimer);
         if (this._stopping) return this._stopping;
