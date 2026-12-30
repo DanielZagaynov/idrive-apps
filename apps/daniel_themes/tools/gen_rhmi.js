@@ -61,7 +61,6 @@ const STATES = [
         button(27, 'themesNext', 'Next theme'),
         button(22, 'themesToggle', 'Turn theme off'),
         button(23, 'themesGlow', 'Turn glow off'),
-        button(28, 'themesWheel', 'Wheel menu: Off (BMW media)'),
         text(20, 'themesStatus', 'Starting')
     ])
 ];

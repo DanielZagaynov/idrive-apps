@@ -5,7 +5,8 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 const cases = [[], ['--early-tap'], ['--slow-hmi'], ['--silent-entry'],
     ['--early-tap','--slow-hmi','--silent-entry']];
-for (const name of ['reentry','visibility','late-screen','busy-screen','pending-init','busy-map','retry','stack','cancel']) {
+for (const name of ['reentry','visibility','late-screen','busy-screen','pending-init','busy-map','retry','stack','cancel',
+    'cached-page','missing-control','busy-control']) {
     cases.push(['--case=' + name]);
 }
 for (const args of cases) {

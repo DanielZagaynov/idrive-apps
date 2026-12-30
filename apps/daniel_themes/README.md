@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.4.4 keeps the existing selection and settings,
+this directory. Version 0.4.5 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 On a cold launch, the app keeps the first tile press while iDrive sets up
@@ -31,7 +31,9 @@ speed and RPM bands independently of fuel and temperature.
   BMW controls the knob, the highlight follows the native buttons.
 - Without a compatible screen renderer, the iDrive page shows a
   three-theme preview with native Previous, Next, Apply, on/off and
-  glow controls and a Wheel menu button. The cluster only requires `cluster-render`.
+  glow controls. Wheel menu is in the rendered gallery. The fallback uses
+  the native 0.4.3 page layout so older cached pages have matching controls.
+  The cluster only requires `cluster-render`.
 
 ### Right-side theme list
 
@@ -132,8 +134,9 @@ both copies of the image data. Available headroom on a specific car depends
 on other running apps.
 
 The owner confirmed the previous Christmas Wood build and switching on
-the car, including opening the gallery in 0.4.3. Version 0.4.4 has desktop
-and protocol simulator coverage. The
+the car, including opening the gallery in 0.4.3. After a reported failure to
+launch 0.4.4, 0.4.5 restores that page and isolates individual control errors
+from tile registration. Tests use a desktop and a protocol simulator. The
 physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 

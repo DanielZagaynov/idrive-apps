@@ -30,7 +30,9 @@ const logger = logging.getSDKLogger();
 
 const APP_ID = 'daniel_themes';
 const MAIN = 'ST_Themes_Main';
-const C = { status: 'themesStatus', toggle: 'themesToggle', glow: 'themesGlow', wheelMenu:'themesWheel', theme: 'themesTheme',
+// Keep the native ID7 component table compatible with 0.4.3. The extra
+// wheel switch lives in the rendered gallery, independent of the SDK page.
+const C = { status: 'themesStatus', toggle: 'themesToggle', glow: 'themesGlow', theme: 'themesTheme',
     preview:'themesPreview', previous:'themesPrevious', next:'themesNext', apply:'themesApply' };
 const BUTTON_CELL = 'Text';            // iDrive 7's LT_Button_1Row (the app is iDrive 7 only)
 const FOREGROUND_REASONS = ['ENTRY_POINT', 'LUM', 'BOOKMARK', 'START_WIDGET', 'TRIGGER_HMI', 'SPEECH_COMMAND'];
@@ -157,7 +159,12 @@ class Themes extends OnlineApp {
             const startCluster = () => { if (!started && !this._stopping) { started = true; this._startCluster(); } };
             this._booted = true;
             Promise.resolve().then(() => this._setupHmi())
-                .catch((err) => logger.error(`themes HMI setup failed: ${err && err.message}`))
+                .catch((err) => {
+                    logger.warn(`themes HMI setup failed: ${err && err.message}`);
+                    // A faulty page must not prevent the autostart app from
+                    // acknowledging MainApp or starting its independent panel.
+                    return this._notifyReady();
+                })
                 .then(() => setTimeout(startCluster, this._visible ? 350 : 0));
             setTimeout(startCluster, CLUSTER_AFTER_MS);
         });
@@ -498,7 +505,6 @@ class Themes extends OnlineApp {
 
     _setupHmi() {
         if (this._stopping || this._main) return Promise.resolve();
-        const rhmi = this.rhmiApplication;
         this._main = this._screen();
         if (!this._main) {
             if (this._startedForeground() && !this._pendingEntry) this._pendingEntry = true;
@@ -506,14 +512,17 @@ class Themes extends OnlineApp {
             return this._notifyReady();
         }
         clearTimeout(this._screenTimer);
+        const rhmi = this.rhmiApplication;
         Object.keys(C).forEach((key) => {
             const name = C[key];
-            this._components[name] = rhmi.getByName(name);
-            if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
+            // During an update the SDK can expose a previous UI description,
+            // or throw on individual controls before the row table arrives.
+            try { this._components[name] = rhmi.getByName(name); }
+            catch (e) { logger.warn(name + ' unavailable: ' + e.message); }
         });
         this._bind('previous', () => this._action('browse', -1));
         this._bind('next', () => this._action('browse', 1));
-        ['apply', 'toggle', 'glow', 'wheelMenu'].forEach((action) => this._bind(action, () => this._action(action)));
+        ['apply', 'toggle', 'glow'].forEach((action) => this._bind(action, () => this._action(action)));
         if (this._assets && this._themes.length) {
             if (this._components[C.preview]) this._preview = new NativePreview(rhmi,this._components[C.preview],this._assets,logger);
             this._ensureGallery();
@@ -784,8 +793,10 @@ class Themes extends OnlineApp {
         try {
             this._actionById[Number(comp.getId())] = { name, handler, focus };
         } catch (e) { /* no id: the component's own events only */ }
-        comp.on('focus', (ev) => { if (isTrue(ev && ev.value)) focus(); });
-        comp.on('action', () => this._press(name, handler));
+        try {
+            comp.on('focus', (ev) => { if (isTrue(ev && ev.value)) focus(); });
+            comp.on('action', () => this._press(name, handler));
+        } catch (e) { logger.warn(name + ' events unavailable: ' + e.message); }
     }
 
     _press(name, handler) {
@@ -816,8 +827,6 @@ class Themes extends OnlineApp {
             this._write(C.status, 'Text', status);
             this._write(C.toggle, BUTTON_CELL, this._settings.enabled ? 'Turn theme off' : 'Turn theme on');
             this._write(C.glow, BUTTON_CELL, this._settings.glow ? 'Turn glow off' : 'Turn glow on');
-            this._write(C.wheelMenu, BUTTON_CELL, this._settings.wheelMenu ?
-                (this._wheel.active ? 'Wheel menu: On in Park' : 'Wheel menu: On (waiting)') : 'Wheel menu: Off (BMW media)');
         }
         const t = this._themes[this._index], n = this._themes.length;
         if (!t) return;

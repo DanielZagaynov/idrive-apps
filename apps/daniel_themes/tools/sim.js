@@ -145,6 +145,21 @@ function compose() {
         out[o] = v; out[o + 1] = v + 10; out[o + 2] = v + 40; out[o + 3] = 255;
     }
     Array.from(layers.values()).filter((l) => l.visible && l.have).sort((a, b) => a.z - b.z || a.ref - b.ref).forEach((l) => {
+        // For a 1:1 plate the bilinear weights are exactly [1, 0, 0, 0].
+        // Don't make four arrays per pixel while testing the live signal timers.
+        if (!l.rotate && l.sx === 1 && l.sy === 1 && l.iw === l.w && l.ih === l.h &&
+            Number.isInteger(l.x) && Number.isInteger(l.y) && l.x >= 0 && l.y >= 0 &&
+            l.x + l.w <= W && l.y + l.h <= H) {
+            for (let y = 0; y < l.h; y++) {
+                let src = y * l.w * 4, dst = ((y + l.y) * W + l.x) * 4;
+                for (let x = 0; x < l.w; x++, src += 4, dst += 4) {
+                    const a = l.img[src + 3] / 255;
+                    if (!a) continue;
+                    for (let j = 0; j < 3; j++) out[dst+j] = Math.round(l.img[src+j]*a + out[dst+j]*(1-a));
+                }
+            }
+            return;
+        }
         const th = l.rotate * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), ox = l.x + l.px, oy = l.y + l.py;
         const kx = l.iw / l.w, ky = l.ih / l.h;
         const corners = [[0, 0], [l.w, 0], [0, l.h], [l.w, l.h]].map((p) => {
@@ -277,6 +292,9 @@ rhmi.flush=()=>Promise.resolve();
 const entryStates = {};
 let screenQueries = 0;
 rhmi.getByName = n => {
+    if (scenario === 'cached-page' && n === 'themesWheel') throw new Error('Previous page has no wheel row');
+    if (scenario === 'missing-control' && n === 'themesGlow') throw new Error('Missing cached control');
+    if (scenario === 'busy-control' && n === 'themesNext') return { getId: () => 27, on() { throw new Error('Busy'); }, setValue() {} };
     if (scenario === 'busy-screen' && ++screenQueries <= 3) throw new Error('No UI description yet');
     return byName[n] || null;
 };
@@ -490,7 +508,7 @@ async function backgroundWheel(){
     if(!sdkApp._theme.pickerRef)fail('menu unavailable after closing the gallery');
     sdkApp.emit('entryPointExecute',appDescription.application.entryPoints[0].uuid);
     await wait(150);
-    byName.themesWheel.emit('action',{row:0});
+    g.act('wheelMenu');
     if(held || saved().wheelMenu || sdkApp._theme.pickerRef)fail('switch off did not release the wheel or save');
     sdkApp.emit('changeVisibility',{visible:false});
     sdkApp._applyGate();list();roll(1);click();
@@ -543,7 +561,11 @@ async function startOnly() {
 
 async function run() {
     /* the first push is refused: the tile must still come, and opening it must push again */
-    await wait(1500);
+    const started = Date.now();
+    while ((!stats.hellos || layers.size !== layersFor(theme) || !Array.from(layers.values()).every(l => l.have)) &&
+           Date.now() - started < 6500) await wait(40);
+    if (!Array.from(layers.values()).every(l => l.have)) fail('first cluster uploads incomplete');
+    console.log('  initial panel ready after ' + (Date.now() - started) + ' ms');
     step('started, no car data');
     if (!stats.hellos) fail('the app never said hello to cluster-render');
     if (layers.size !== layersFor(theme)) fail(`${layers.size} layers, expected ${layersFor(theme)} (plates, levels, 2 needles, 2 hubs, readouts)`);
@@ -617,7 +639,7 @@ async function run() {
     sdkApp._gallery = { shown: true, gpu: gate, paint() {} };
     sdkApp._applyGate();
     if(held) fail('wheel reserved before opt-in');
-    byName.themesWheel.emit('action',{row:0});
+    native.act('wheelMenu');
     if(!JSON.parse(fs.readFileSync(path.join(DATA,'settings.json'),'utf8')).wheelMenu)fail('wheel preference not saved');
     if (!held) fail('wheel route unavailable on parked foreground page');
     button(); roll(-1);
