@@ -20,6 +20,7 @@ class Fake extends EventEmitter {
     set(ref, data) {
         Object.assign(this.layers[ref - 1], data);
     }
+    drop(ref) { this.layers[ref - 1].visible = false; }
     pixels() {}
     connect() {}
     close() {}
@@ -79,6 +80,18 @@ function checkTheme(th) {
         }
         assert(drivePixels.equals(gear.img), 'Returning to drive left old pixels');
         assert.strictEqual(ct.readouts.range.text, '261');
+        assert(!ct.showPicker(cat, 0, th.id), 'picker visible while driving');
+        ct.update({stage:'P',speedKmh:0, rpm:780});
+        const normalCount = Object.keys(ct.refs).length;
+        assert(ct.showPicker(cat, cat.indexOf(th), th.id));
+        const menu = ct.pickerRef;
+        assert(menu && !ct.refs.level_rpm0 && ct.refs.level_speed0 && ct.refs.level_fuel && ct.refs.level_temp);
+        assert(ct.showPicker(cat, (cat.indexOf(th)+1)%cat.length, th.id));
+        assert.strictEqual(ct.pickerRef, menu, 'scroll allocated an extra menu layer');
+        ct.cr.emit('refused', 'image', menu, 'memory');
+        assert(!ct.pickerRef && !ct.blocked && ct.shown && ct.refs.level_rpm0);
+        assert.strictEqual(Object.keys(ct.refs).length, normalCount);
+        ct.update(signal);
         const fuel = ct.levels.fuel,
             temp = ct.levels.temp;
         assert.strictEqual(fuel.lit, 0);

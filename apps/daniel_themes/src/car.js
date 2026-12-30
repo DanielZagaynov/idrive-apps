@@ -69,6 +69,7 @@ const VEHICLE2 = 'de.bmw.infotainment.vehicle.Vehicle2';
 const CDS = 'de.bmw.infotainment.vehicle.CDS';
 const VEHICLE_INFO = 'de.bmw.infrastructure.VehicleInformation';
 const MDRIVE = 'de.bmw.infotainment.misc.MDrive';
+const WHEEL = 'de.bmw.infotainment.controlelements.SteeringWheelPushButton';
 const KOMBI = 'de.bmw.infotainment.KombiIF';
 
 /* Engine temperatures: raw - 48 deg C, 255 none (as idrive7-apps' live_data). */
@@ -97,6 +98,11 @@ const FIELDS = {
             if (typeof l === 'number' && l >= 0 && l < 255) car._put('fuelL', l);
             if (typeof r === 'number' && r >= 0 && r < 4095) car._put('rangeKm', r);
         }
+    },
+    [WHEEL]: {
+        statusSpecialFunctionButton: (car, v) => car.emit('wheel', 'menu', v),
+        statusRotarySteps: (car, v) => car.emit('wheel', 'steps', v),
+        statusRotaryPress: (car, v) => car.emit('wheel', 'press', v)
     },
     [MDRIVE]: {
         dataDisplayGearbox: (car, v) => {
@@ -136,6 +142,7 @@ class Car extends EventEmitter {
         this.proxies = [];
         this.timer = null;
         this.stopped = false;
+        this.wheelReady = false;
         this.loggedRaw = {};
     }
 
@@ -146,6 +153,7 @@ class Car extends EventEmitter {
 
     stop() {
         this.stopped = true;
+        this.wheelReady = false;
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
         this.proxies.forEach((p) => { try { if (p.proxy.shutdown) p.proxy.shutdown(); } catch (e) { /* going anyway */ } });
@@ -184,15 +192,17 @@ class Car extends EventEmitter {
                         return undefined;
                     }
                     return Promise.resolve(attr.subscribe((v) => this._value(iface, f, v, false)))
-                        .then(() => this._read(iface, proxy, f))
+                        .then(() => iface === WHEEL ? true : this._read(iface, proxy, f))
                         .catch((e) => this.log.warn(`car: subscribe ${f}: ${e && e.message}`));
-                }));
+                })).then(result => {
+                    if (iface === WHEEL && !this.stopped) this.wheelReady = result.every(ok => ok === true);
+                });
             })
             .catch((e) => this.log.warn(`car: ${iface} unavailable: ${e && e.message}`));
     }
 
     _read(iface, proxy, f) {
-        if (iface === MDRIVE || iface === VEHICLE_INFO) return Promise.resolve(); // subscription only
+        if (iface === MDRIVE || iface === VEHICLE_INFO || iface === WHEEL) return Promise.resolve();
         const attr = proxy[f];
         if (!attr || typeof attr.getValue !== 'function') return Promise.resolve();
         return Promise.resolve(attr.getValue())
@@ -205,7 +215,8 @@ class Car extends EventEmitter {
     }
 
     _value(iface, field, v, fromRead) {
-        if (!this.loggedRaw[field]) {   // what a car sends, once each, for the log
+        if (this.stopped) return;
+        if (iface !== WHEEL && !this.loggedRaw[field]) {   // what a car sends, once each, for the log
             this.loggedRaw[field] = true;
             let s;
             try { s = JSON.stringify(v); } catch (e) { s = String(v); }

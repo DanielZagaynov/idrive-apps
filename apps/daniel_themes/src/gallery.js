@@ -100,6 +100,13 @@ function draw(bank, state, offset) {
     f.box(44, 35, 12, 12, 6, state.status === 'live' ? 0x68efbaff : 0xd2a656ff);
     const status = state.status === 'live' && !selected ? 'preview' : state.status;
     f.text(status, 76 + bank.get(status).w / 2, 40);
+    if (state.wheel) {
+        for (let y = 30; y <= 50; y += 10) {
+            f.box(1085, y - 2, 4, 4, 1, 0xffab63ff);
+            f.box(1093, y - 2, 20, 4, 1, 0xffab63ff);
+        }
+        f.text('wheel', 1241, 40);
+    }
     f.text(t.id, W / 2, 39);
     f.text('count' + idx, 1480, 40);
     // The outgoing card shrinks towards its neighbour as the new one grows.

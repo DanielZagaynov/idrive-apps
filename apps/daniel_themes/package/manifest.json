@@ -125,6 +125,16 @@
         "statusEngineTemperature": "rs"
       }
     },
+    "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
+      "instances": [
+        "1"
+      ],
+      "attributes": {
+        "statusSpecialFunctionButton": "s",
+        "statusRotarySteps": "s",
+        "statusRotaryPress": "s"
+      }
+    },
     "de.bmw.infotainment.misc.MDrive": {
       "instances": [
         "1"

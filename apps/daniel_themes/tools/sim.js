@@ -188,6 +188,9 @@ const attrs = {
     statusGearboxDrive: new Attr(() => (car.v.stage === undefined ? undefined : { statusActualStageDrive: car.v.stage, statusActualGearDrive: car.v.gearWire }), true),
     DataPowerTrain2: new Attr(() => undefined, true),
     dataDisplayGearbox: new Attr(() => car.v.program === undefined ? undefined : { displayProgramGearbox: car.v.program }, true),
+    statusSpecialFunctionButton: new Attr(() => car.v.menu, true),
+    statusRotarySteps: new Attr(() => car.v.steps, true),
+    statusRotaryPress: new Attr(() => car.v.press, true),
     statusRangeTankStatus: new Attr(() => (car.v.fuelL === undefined ? undefined : { fluidLevelFuelTank: car.v.fuelL, range: car.v.rangeKm })),
     statusEngineTemperature: new Attr(() => (car.v.oilC === undefined ? undefined : { temperatureEngineOilDrive: car.v.oilC + 48, temperatureEngineDrive: car.v.oilC + 40 }))
 };
@@ -196,6 +199,7 @@ const IFACES = {
     'de.bmw.infotainment.vehicle.CDS': ['statusEngineSpeed2', 'statusEngineTemperature'],
     'de.bmw.infotainment.KombiIF': ['statusRangeTankStatus'],
     'de.bmw.infotainment.misc.MDrive': ['dataDisplayGearbox'],
+    'de.bmw.infotainment.controlelements.SteeringWheelPushButton': ['statusSpecialFunctionButton', 'statusRotarySteps', 'statusRotaryPress'],
     'de.bmw.infrastructure.VehicleInformation': ['statusGearboxDrive', 'DataPowerTrain2']
 };
 const someipBuilders = {
@@ -311,6 +315,22 @@ Module._resolveFilename = function (request, parent) {
 
 /* ---- the run ---- */
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// A theme is loaded one file per event-loop turn. Wait for its own
+// renderer handshake and pixels, even on a busy test machine.
+async function waitForTheme(id, expectWheel) {
+    const until = Date.now() + 6500;
+    while (Date.now() < until) {
+        const ct = sdkApp._theme;
+        if (ct && ct.theme.id === id && sdkApp._renderer === 'ready' && sdkApp._target === 'shown' &&
+            (!expectWheel || sdkApp._wheel.active) && layers.size === layersFor(ct.theme) &&
+            Array.from(layers.values()).every(l => l.have)) {
+            await wait(260);
+            return;
+        }
+        await wait(50);
+    }
+    throw new Error('Timed out waiting for ' + id);
+}
 const visible = () => Array.from(layers.values()).filter((l) => l.visible).length;
 const status = () => shown.themesStatus && shown.themesStatus.Text;
 const MPH = 1 / 0.621371;
@@ -416,8 +436,57 @@ async function run() {
     needleAt('speed', 0); needleAt('rpm', 780); levelAt('speed', 0); levelAt('rpm', 780);
     console.log(`    ${snapshot('1-parked.png')}`);
 
+    const menu = (field, key, raw) => {
+        car.v[key] = raw;
+        attrs[field].notify();
+        delete car.v[key];
+    };
+    const button = () => [1, 1, 0].forEach(n => menu('statusSpecialFunctionButton', 'menu', { operationPushButtonSpecialFunction: n }));
+    const roll = n => menu('statusRotarySteps', 'steps', { operationStepsKnurlSteeringWheel: 127 + n });
+    const press = () => [1, 1, 0].forEach(n => menu('statusRotaryPress', 'press', { operationPushButtonKnurlSteeringWheel: n }));
+    const refresh = () => { attrs.statusCarSpeed2.notify(); attrs.statusEngineSpeed2.notify(); };
+    refresh();
+    button(); roll(1); press();
+    if (sdkApp._theme.pickerRef || sdkApp._index !== 0) fail('ungated wheel operated the picker');
+    byName.themesNext.emit('action',{ row: 0 });
+    await wait(250);
+    if (!sdkApp._theme.pickerRef || sdkApp._index !== 1) fail('native browse did not open the parked picker');
+    byName.themesPrevious.emit('action',{ row: 0 });
+    sdkApp._pickerUntil = Date.now() - 1;
+    sdkApp._applyGate();
+    if (sdkApp._theme.pickerRef || sdkApp._index !== 0) fail('idle picker did not close cleanly');
+
+    const native = sdkApp._gallery;
+    let held = false;
+    const gate = { ready: true, info: { wheel: true }, routeWheel(on) { held = on; return true; }, wheelConfirmed() { return held; } };
+    sdkApp._gallery = { shown: true, gpu: gate, paint() {} };
+    sdkApp._applyGate();
+    if (!held) fail('wheel route unavailable on parked foreground page');
+    button(); roll(-1);
+    if (!sdkApp._theme.pickerRef || sdkApp._index !== 16) fail('wheel did not wrap backwards');
+    roll(4);
+    await wait(250);
+    if (sdkApp._index !== 3 || sdkApp._settings.theme !== 'christmas') fail('wheel browsing changed active theme');
+    console.log('    ' + snapshot('1-wheel-list.png'));
+    refresh();
+    button();
+    if (sdkApp._index !== 0 || sdkApp._theme.pickerRef) fail('menu cancel did not restore original selection');
+    button(); roll(1); press();
+    await waitForTheme('tide', true);
+    if (sdkApp._settings.theme !== 'tide' || !sdkApp._theme || sdkApp._theme.pickerRef) fail('wheel press failed to apply Koi Tide');
+    refresh();
+    button(); roll(-1); press();
+    await waitForTheme('christmas', true);
+    if (sdkApp._settings.theme !== 'christmas' || !sdkApp._theme || sdkApp._theme.pickerRef) fail('wheel press failed to restore Christmas');
+    button();
+    drive({ stage:'D', gearWire:3 });
+    if (held || sdkApp._theme.pickerRef) fail('shift out of Park left the list or wheel active');
+    sdkApp._gallery = native;
+    await wait(250);
+    if (layers.size !== layersFor(theme)) fail('wrong layer count after picker close');
+
     drive({ speedKmh: 60 * MPH, rpm: 1800, stage: 'D', gearWire: 5 });
-    await wait(800);
+    await wait(1300);
     step('60 mph, 1,800 rpm, D (the render\'s own values)');
     needleAt('speed', 60); needleAt('rpm', 1800); levelAt('speed', 60); levelAt('rpm', 1800);
     if (textInk(theme.readouts.speed.box) <= 0) fail('the speed readout has no text');
@@ -440,13 +509,13 @@ async function run() {
     }
 
     drive({ speedKmh: 180 * MPH, rpm: 7000, stage: 'D', gearWire: 10 });
-    await wait(800);
+    await wait(1300);
     step('180 mph, 7,000 rpm');
     needleAt('speed', 180); needleAt('rpm', 7000); levelAt('speed', 180); levelAt('rpm', 7000);
     console.log(`    ${snapshot('3-180mph.png')}`);
 
     drive({ speedKmh: 35 * MPH, rpm: 2600, stage: 'R', gearWire: 1 });
-    await wait(800);
+    await wait(1300);
     step('35 mph in R');
     needleAt('speed', 35); needleAt('rpm', 2600); levelAt('speed', 35); levelAt('rpm', 2600);
     console.log(`    ${snapshot('4-35mph-R.png')}`);
@@ -506,7 +575,7 @@ async function run() {
         byName.themesApply.emit('action',{row:0});
         theme = themeOf(t.id); bands = {};
         drive({ speedKmh: 90 * MPH, rpm: 5500, stage: 'D', gearWire: 6 });
-        await wait(1050);
+        await waitForTheme(t.id, false);
         step(`picked ${theme.name} at 90 mph, 5,500 rpm`);
         const want = layersFor(theme);
         if (layers.size !== want) fail(`${theme.id}: ${layers.size} layers, expected ${want}`);

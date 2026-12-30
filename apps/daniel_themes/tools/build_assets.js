@@ -480,6 +480,7 @@ async function main() {
     fs.copyFileSync(path.join(FONTS, 'OFL-Barlow.txt'), path.join(OUT, 'fonts', 'OFL-Barlow.txt'));
     fs.mkdirSync(path.dirname(ICON), { recursive: true });
     await require('./preview.js').previews();
+    await require('./build_picker.js').buildPicker();
     await require('./gallery_preview.js').gallery();
     const first = built.find(({t})=>t.id==='christmas').t;      // its "icon" (a square picture), else a corner of its render
     ffmpeg(['-i', path.join(APP, first.icon || first.render), '-vf', first.icon ? 'scale=140:140:flags=lanczos' : 'scale=1920:720:flags=lanczos,crop=420:420:40:110,scale=140:140:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', ICON]);

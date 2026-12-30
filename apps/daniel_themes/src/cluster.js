@@ -28,6 +28,7 @@ const zlib = require('zlib');
 const path = require('path');
 const EventEmitter = require('events');
 const { decode } = require('./png.js');
+const picker = require('./picker.js');
 const glyphs = require('./glyphs.js');
 
 const TARGET = 'panel';
@@ -385,11 +386,16 @@ class ClusterTheme extends EventEmitter {
          * reconnect): the decoded copies here are not needed any more, and
          * the app stays inside its memory limit (package.json). */
         this.plates = this.needle = this.hubs = null;
-        const names = {};
+        const names = this.layerNames = {};
         Object.keys(this.refs).forEach((k) => { names[this.refs[k]] = k; });
         // A partial overlay must not obscure the original instruments.
         // Only the decorative glow layers may be lost under memory pressure.
         const failed = (ref, reason) => {
+            if (ref && ref === this.pickerRef) {
+                this.closePicker();
+                this.emit('pickerUnavailable');
+                return;
+            }
             const name = names[ref];
             if (!name || /^level_(speed|rpm)/.test(name) || this.blocked || !this.cr) return;
             this.blocked = true;
@@ -399,6 +405,7 @@ class ClusterTheme extends EventEmitter {
         cr.on('ready', () => { this.blocked = false; this.log.info(`cluster-render ready (${cr.backend}: ${cr.targets})`); this.emit('renderer', 'ready'); });
         cr.on('disconnected', () => { this.log.warn('cluster-render went away'); this.emit('renderer', 'gone'); });
         cr.on('layer', (ref, state, reason) => {
+            if (!names[ref]) return; // acknowledgement for a layer that was dropped
             if (this.layerState[ref] !== state) this.log.info(`layer ${names[ref] || ref}: ${state}${reason ? ` (${reason})` : ''}`);
             this.layerState[ref] = state;
             if (state === 'error') failed(ref, reason);
@@ -428,16 +435,60 @@ class ClusterTheme extends EventEmitter {
 
     update(d) { this.data = d || {}; }
 
+    _dropLayer(ref) {
+        this.cr.drop(ref);
+        delete this.layerNames[ref];
+        delete this.layerState[ref];
+    }
+
+    // While parked, trade only the decorative RPM glow for the menu. The
+    // other instruments keep updating underneath it. No extra target.
+    showPicker(list, index, active) {
+        if (!this.cr || !this.shown || this.blocked || this.data.stage !== 'P' || this.data.speedKmh !== 0) return false;
+        const rgba = picker.picture(this.o.assets, list, index, active);
+        if (!this.pickerRef) {
+            this.pausedBands = Object.keys(this.levels).filter(k => this.levels[k].of === 'rpm');
+            this.pausedBands.forEach(k => {
+                this._dropLayer(this.refs['level_' + k]);
+                delete this.refs['level_' + k];
+            });
+            this.pickerRef = this.cr.image({ target: TARGET, klass: 'content', z: 5, visible: false,
+                x: 1184, y: 141, w: 560, h: 364, iw: picker.WIDTH, ih: picker.HEIGHT, sampling: 'bilinear' });
+            if (!this.pickerRef) { this.closePicker(); return false; }
+            this.layerNames[this.pickerRef] = 'picker';
+            this.cr.pixels(this.pickerRef, null, rgba);
+            this.cr.set(this.pickerRef, { visible: true });
+        } else this.cr.pixels(this.pickerRef, null, rgba);
+        return true;
+    }
+
+    closePicker() {
+        if (!this.cr || !this.pausedBands) return;
+        if (this.pickerRef) this._dropLayer(this.pickerRef);
+        this.pickerRef = null;
+        this.pausedBands.forEach(k => {
+            const level = this.levels[k], b = level.band;
+            const ref = this.cr.image({ target: TARGET, klass: 'content', z: 1, x: b.x, y: b.y, w: b.w, h: b.h,
+                visible: this.shown && this.levelsShown });
+            if (!ref) return;
+            this.refs['level_' + k] = ref;
+            this.layerNames[ref] = 'level_' + k;
+            this.cr.pixels(ref, null, level.img);
+        });
+        this.pausedBands = null;
+    }
+
     /* The level bands (the glow) on or off; the rest of the theme, the fuel gauge too, stays. */
     levelsOn(on) {
         this.levelsShown = !!on;
         if (!this.cr || !this.shown) return;
-        Object.keys(this.levels).filter((g) => g !== 'fuel' && g !== 'temp').forEach((g) => this.cr.set(this.refs[`level_${g}`], { visible: this.levelsShown }));
+        Object.keys(this.refs).filter(k => /^level_(speed|rpm)/.test(k)).forEach(k => this.cr.set(this.refs[k], { visible: this.levelsShown }));
     }
 
     show(on) {
         if (!this.cr || (on && this.blocked) || on === this.shown) return;
         this.shown = on;
+        if (!on) this.closePicker();
         this.log.info(on ? 'theme on the cluster' : 'theme off the cluster');
         if (on) { this.sent = {}; this.lastText = 0; this.lastLevel = 0; this.glide = null; this._tick(); }
         Object.keys(this.refs).forEach((k) => this.cr.set(this.refs[k], { visible: on && (k !== 'needle_rpm' || this.rpmKnown) && (this.levelsShown || k.indexOf('level_') !== 0 || k === 'level_fuel' || k === 'level_temp') }));
@@ -506,6 +557,7 @@ class ClusterTheme extends EventEmitter {
             if (y > y1) y1 = y;
         }
         l.lit = n;
+        if (!this.refs['level_' + g]) return; // cached until the picker closes
         const rw = x1 - x0 + 1, rows = [];
         for (let y = y0; y <= y1; y++) rows.push(l.img.slice((y * b.w + x0) * 4, (y * b.w + x0 + rw) * 4));
         this.cr.pixels(this.refs[`level_${g}`], [{ x: x0, y: y0, w: rw, h: y1 - y0 + 1 }], Buffer.concat(rows));

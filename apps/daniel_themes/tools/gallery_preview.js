@@ -88,6 +88,7 @@ async function gallery() {
     label('apply', 'Apply theme');
     label('toggle', 'Cluster');
     label('glow', 'Glow');
+    label('wheel', 'Wheel menu ready', 22, '#ffb57c', 'normal');
     fs.writeFileSync(path.join(assets, 'gallery.json'), JSON.stringify(labels));
     const bank = new Pictures(assets);
     for (const [index, t] of themes.entries()) {

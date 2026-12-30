@@ -47,6 +47,7 @@ const SOCKETS = process.env.MGU_RENDERD_SOCKET ? [process.env.MGU_RENDERD_SOCKET
 const M = { HELLO: 1, PLACE: 2, SHOW: 3, ATLAS: 4, RAMP: 5, LAYER: 6, FRAME: 7, DROP_LAYER: 8, CLAIM: 9, IMAGE: 10, DROP_IMAGE: 11, FPS: 12,
     VIDEO: 13, DROP_VIDEO: 14 };
 const X = { MODE: 0x4d520001, GRAB: 0x4d520002, PIXMAP: 0x4d520003, PIXELS: 0x4d520004, PALETTE: 0x4d520005, FINGERS: 0x4d520006,
+    WHEEL: 0x4d520006,
     READY: 0x4d520101, STATE: 0x4d520102, CCU: 0x4d520103, FINGER: 0x4d520104 };
 const E = { READY: 101, TICK: 102, ERROR: 103, STATS: 104, TOUCH: 105, CLOSED: 106 };
 const MODES = { layer: 1, embed: 2 };
@@ -142,6 +143,7 @@ class RenderClient extends EventEmitter {
         const paths = this.opts.socket ? [this.opts.socket] : SOCKETS, i = at || 0;
         let next = false;           // this path has no renderer: the next one is tried at once
         const s = net.createConnection(paths[i]);
+        this.endpoint = paths[i];
         this.sock = s;
         s.on('connect', () => {
             this.connected = true;
@@ -180,6 +182,24 @@ class RenderClient extends EventEmitter {
         return this.sock && this.connected ? this.sock.write(b) : false;
     }
 
+    // The two renderers assigned different functions to the same opcode.
+    // Only the iDrive7-apps daemon's 13-word handshake and installation
+    // can request the wheel. The Store's renderer uses it for multitouch.
+    routeWheel(on) {
+        if (!this.ready || !this.native || !this.info || !this.info.wheel) return false;
+        this._write(u32msg(X.WHEEL, [on ? 1 : 0]));
+        return true;
+    }
+
+    wheelConfirmed(now) {
+        if (!this.ready || !this.info || !this.info.wheel) return false;
+        try {
+            // Check the renderer's acknowledgement. Only the renderer writes it.
+            const stamp = fs.statSync('/run/mgu-renderd/wheelgate').mtime.getTime();
+            return stamp <= now && now - stamp < 700;
+        } catch (e) { return false; }
+    }
+
     _data(d) {
         this.inbuf = this.inbuf.length ? Buffer.concat([this.inbuf, d]) : d;
         while (this.inbuf.length >= 8) {
@@ -193,6 +213,9 @@ class RenderClient extends EventEmitter {
     _event(type, p) {
         if (type === X.READY && p.length >= 52) {
             const modes = [], caps = p.readUInt32LE(8);
+            const wheel = this.endpoint === '/run/mgu-renderd/renderd.sock' && p.length === 52 &&
+                p.readUInt32LE(0) === 1 && (caps & 64) !== 0 && (caps & ~127) === 0 &&
+                fs.existsSync('/var/opt/mgu-renderd/mgu-renderd');
             if (p.readUInt32LE(4) & 1) modes.push('layer');
             if (p.readUInt32LE(4) & 2) modes.push('embed');
             this.native = true;
@@ -201,7 +224,7 @@ class RenderClient extends EventEmitter {
                 pixmapSide: p.readUInt32LE(44), refreshMhz: p.readUInt32LE(48),
                 touch: !!(caps & CAPS.touch), controller: !!(caps & CAPS.controller),
                 frontGate: !!(caps & CAPS.frontGate), pixmap: !!(caps & CAPS.pixmap), video: !!(caps & CAPS.video),
-                zeroCopy: !!(caps & CAPS.zeroCopy), fingers: !!(caps & CAPS.fingers), controllerHold: !!(caps & CAPS.controllerHold),
+                zeroCopy: !!(caps & CAPS.zeroCopy), fingers: !wheel && !!(caps & CAPS.fingers), wheel, controllerHold: !!(caps & CAPS.controllerHold),
                 videoNv12: !!(caps & CAPS.videoNv12),
             };
         } else if (type === E.READY) {

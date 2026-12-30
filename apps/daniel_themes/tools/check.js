@@ -232,11 +232,13 @@ const themesList = readJson(`${tree}/assets/themes.json`);
     const needleImg = t && t.hubRadius ? png('needle.png') : null;
     png('preview.png',864,324);
     png('native.png',960,227);
+    const picker = require('../src/picker.js');
+    png('picker.png',picker.WIDTH,picker.HEIGHT);
     if (t) {
         /* The renderer has 16 MB of picture memory for every client, an image
          * layer counting twice its RGBA size: past it, layers are refused
          * (on the car: glow bars missing, black boxes). Keep well under. */
-        let bytes = 0;
+        let bytes = 0, rpmGlow = 0;
         (t.plates || []).forEach((p) => {
             const img = png(p.file);
             if (img && (p.x + img.width > 1920 || p.y + img.height > 720)) fail(`assets/${th.id}/${p.file} is off the cluster`);
@@ -244,7 +246,10 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         });
         if (!(t.plates || []).length) fail(`theme ${th.id}: no plates (node tools/build_assets.js)`);
         ['speed', 'rpm'].forEach((g) => {
-            if (t[g] && t.level) splitBand(levelBand(t[g], t.level), BAND_PIECES).forEach((b) => { bytes += b.w * b.h * 4; });
+            if (t[g] && t.level) splitBand(levelBand(t[g], t.level), BAND_PIECES).forEach((b) => {
+                bytes += b.w * b.h * 4;
+                if (g === 'rpm') rpmGlow += b.w * b.h * 4;
+            });
         });
         ['fuel', 'temp'].filter((g) => t[g]).forEach((g) => ['fill', 'vals'].concat(t[g].frames ? ['frames'] : []).forEach((k) => {
             const img = png(t[g][k]);
@@ -257,7 +262,8 @@ const themesList = readJson(`${tree}/assets/themes.json`);
         }
         if (!t.fuel || !t.temp || !t.readouts.range || !t.readouts.rpm || !t.readouts.gear || !t.readouts.speed) fail(th.id + ': incomplete instrument set');
         Object.keys(t.readouts || {}).forEach((k) => { const b = t.readouts[k].box; bytes += b[2] * b[3] * 4; });
-        const mib = 2 * bytes / 1048576;
+        const withMenu = bytes - rpmGlow + picker.WIDTH * picker.HEIGHT * 4;
+        const mib = 2 * Math.max(bytes, withMenu) / 1048576;
         if (mib > 10.67) fail('theme '+th.id+': '+mib.toFixed(3)+' MiB of renderer picture memory exceeds the Christmas Wood budget');
         else console.log('  '+th.id+': '+mib.toFixed(3)+' MiB of renderer picture memory');
         if (t.plateIsRender) (allowRender ? warnings : errors).push(`assets/${th.id}/plate.png is the render itself, needles and readouts painted in: put the clean plate at ${'themes/' + th.id + '.json'} "plate" and run node tools/build_assets.js`);

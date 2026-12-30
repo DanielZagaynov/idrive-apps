@@ -2,7 +2,7 @@
 
 Cluster Themes draws instruments over the 1920 × 720 cluster using the
 `panel` target of **Cluster renderer**. The Store builds the app from
-this directory. Version 0.3.1 keeps the existing selection and settings,
+this directory. Version 0.4.0 keeps the existing selection and settings,
 and defaults to Christmas Wood on a new install.
 
 ## Choosing a theme
@@ -22,6 +22,29 @@ speed and RPM bands independently of fuel and temperature.
 - Without a compatible screen renderer, the iDrive page shows a
   three-theme preview with native Previous, Next, Apply, on/off and
   glow controls. The cluster only requires `cluster-render`.
+
+### Right-side theme list
+
+With a theme enabled and the gallery open in Park at zero speed, browsing
+from the centre display also opens a five-row list on the right of the
+cluster. The orange row is the preview. A check marks the applied theme.
+Press to apply. The list closes after nine seconds of inactivity, on
+leaving Park, losing speed data or leaving the page.
+
+When **Wheel menu ready** appears, press the three-line list button on
+the right of the wheel to open or cancel the list, roll to highlight,
+and push the roller to apply. These controls are reserved only during the
+foreground parked gallery. The app releases them when the page is covered,
+closed or no longer eligible. Volume, phone, skip and voice stay with BMW.
+
+The steering-wheel shortcut requires all three wheel notifications and
+the [iDrive7-apps wheel gate](https://github.com/cauliflowermossgrape/idrive7-apps/blob/main/kit/runtime/wheel.js)
+in its standalone renderer. The [Store renderer](https://github.com/robertnisipeanu/mgu-store/blob/main/native/mgu-render/PROTOCOL.md)
+uses the same capability number for multitouch. The app checks the endpoint,
+handshake and renderer acknowledgement before accepting wheel input.
+Without confirmation, the wheel stays with BMW and the iDrive knob or
+touchscreen still browses the list. No renderer or system service is
+installed or modified by Cluster Themes.
 
 ## Collection
 
@@ -78,7 +101,7 @@ both copies of the image data. Available headroom on a specific car depends
 on other running apps.
 
 The owner confirmed the previous Christmas Wood build and switching on
-the car. Version 0.3.1 has desktop and protocol simulator coverage. The
+the car. Version 0.4.0 has desktop and protocol simulator coverage. The
 physical display, actual signal calibration, controller support, warning
 behaviour and available memory still need to be checked in the vehicle.
 
@@ -91,6 +114,7 @@ The art tools run on a current desktop Node installation. The committed
 ```sh
 node tools/check.js
 node tools/test_transmission.js
+node tools/test_picker.js
 node tools/test_instruments.js
 node tools/test_gallery.js
 node --expose-gc tools/sim.js

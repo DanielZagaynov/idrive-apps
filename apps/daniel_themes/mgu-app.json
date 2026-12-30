@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "daniel_themes",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "tree": "package",
   "modules": [
     "src/themes.js",
@@ -10,6 +10,7 @@
     "src/png.js",
     "src/glyphs.js",
     "src/gallery.js",
+    "src/picker.js",
     "src/mgu_render_client.js",
     "lib/cluster_render_client.js"
   ],

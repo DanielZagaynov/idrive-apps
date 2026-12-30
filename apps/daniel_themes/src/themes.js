@@ -24,6 +24,7 @@ const { ClusterRender } = require('./cluster_render_client.js');
 const { ClusterTheme, findAssets } = require('./cluster.js');
 const { Gallery, NativePreview, wrap } = require('./gallery.js');
 const { Car } = require('./car.js');
+const { Wheel } = require('./picker.js');
 
 const logger = logging.getSDKLogger();
 
@@ -111,6 +112,9 @@ class Themes extends OnlineApp {
         this._themes = [];
         this._index = 0;
         this._pageVisible = false;
+        this._wheel = new Wheel();
+        this._pickerUntil = 0;
+        this._pickerOrigin = null;
         this._visible = false;
         this._pagePushed = false;          // the HMI has the page's rows
         this._hideTimer = null;
@@ -159,6 +163,7 @@ class Themes extends OnlineApp {
         this._car = new Car(someipBuilders, logger);
         /* each reading goes to the needles as it comes, not on the next gate */
         this._car.on('change', () => this._feed());
+        this._car.on('wheel', (key, value) => this._wheelInput(key, value));
         this._car.start();
         this._gate = setInterval(() => this._applyGate(), GATE_MS);
         this._startTheme();
@@ -181,13 +186,30 @@ class Themes extends OnlineApp {
             .then(() => {
                 if (theme !== this._loading || this._stopping) return;
                 theme.levelsOn(this._settings.glow);
-                theme.on('renderer', (s) => { if (theme === this._theme) { this._renderer = s; if (s === 'ready') this._loadError = ''; this._render(); } });
+                theme.on('renderer', (s) => {
+                    if (theme !== this._theme) return;
+                    this._renderer = s;
+                    if (s === 'ready') this._loadError = '';
+                    else this._leavePicker();
+                    this._render();
+                });
+                theme.on('pickerUnavailable', () => {
+                    if (theme !== this._theme) return;
+                    theme.noPicker = true;
+                    this._leavePicker();
+                });
                 theme.on('failure', (why) => {
                     if (theme !== this._theme) return;
                     this._loadError = why;
+                    this._leavePicker();
                     this._render(true);
                 });
-                theme.on('target', (state) => { if (theme === this._theme) { this._target = state; this._render(); } });
+                theme.on('target', (state) => {
+                    if (theme !== this._theme) return;
+                    this._target = state;
+                    if (state !== 'shown') this._leavePicker();
+                    this._render();
+                });
                 this._theme = theme;
                 theme.start();
                 this._loading = null;
@@ -210,6 +232,7 @@ class Themes extends OnlineApp {
     /* Another theme: the old one's layers go, the new one's come (shown by the next gate). */
     _pickTheme(id) {
         if (id === this._settings.theme && !this._loadError && (this._theme || this._loading)) return;
+        this._leavePicker();
         this._settings.theme = id;
         logger.info(`theme ${id} picked`);
         if (this._theme) this._theme.stop();
@@ -230,7 +253,64 @@ class Themes extends OnlineApp {
         if (!this._theme) return;
         this._feed();
         this._theme.show(this._shouldShow());
+        const now = Date.now();
+        if (this._pickerUntil && now >= this._pickerUntil) this._dismissPicker(true);
+        const gallery = this._gallery, held = this._wheel.active;
+        const route = this._canPick() && this._car.wheelReady && gallery && gallery.shown;
+        this._wheel.tick(route ? gallery.gpu : null, now);
+        if (held && !this._wheel.active && this._pickerOrigin !== null) this._dismissPicker(true);
+        if (held !== this._wheel.active && gallery && gallery.shown) gallery.paint();
         this._render();
+    }
+
+    _canPick() {
+        const t = this._theme, g = this._gallery;
+        return !!(this._visible && this._pageVisible && !this._stopping && this._shouldShow() &&
+            t.shown && !t.blocked && !t.noPicker && this._target === 'shown' && this._renderer === 'ready' &&
+            !(g && g.shown && g.covered) && t.data.stage === 'P' && t.data.speedKmh === 0);
+    }
+
+    _showPicker() {
+        if (!this._canPick()) return;
+        try {
+            if (this._theme.showPicker(this._themes, this._index, this._settings.theme)) {
+                this._pickerUntil = Date.now() + 9000;
+                return;
+            }
+        } catch (err) { logger.warn('Theme list: ' + err.message); }
+        this._theme.noPicker = true;
+        this._leavePicker();
+    }
+
+    _dismissPicker(cancel) {
+        this._pickerUntil = 0;
+        if (this._theme) this._theme.closePicker();
+        const origin = this._pickerOrigin;
+        this._pickerOrigin = null;
+        if (cancel && origin !== null && origin !== this._index) {
+            this._index = origin;
+            this._render(true);
+        }
+    }
+
+    _leavePicker() {
+        this._wheel.release();
+        this._dismissPicker(true);
+    }
+
+    _wheelInput(key, value) {
+        const event = this._wheel.input(key, value, Date.now());
+        if (!event || !this._canPick()) return;
+        if (event === 'menu') {
+            if (this._pickerUntil) this._dismissPicker(true);
+            else {
+                this._pickerOrigin = this._index;
+                this._showPicker();
+            }
+        } else if (this._pickerUntil && Date.now() < this._pickerUntil) {
+            if (event === 'press') this._action('apply');
+            else this._action('browse', event);
+        }
     }
 
     /* The car's newest values to the theme (cheap: it draws on its own tick). */
@@ -248,6 +328,7 @@ class Themes extends OnlineApp {
             rangeKm: d.rangeKm,
             oilC: typeof d.oilC === 'number' ? d.oilC : d.coolantC   // the oil's, else the coolant's
         });
+        if ((this._wheel.gpu || this._pickerUntil) && !this._canPick()) this._leavePicker();
     }
 
     _status() {
@@ -274,7 +355,7 @@ class Themes extends OnlineApp {
         else if (this._loading) status = 'loading';
         else if (this._renderer === 'ready' && this._shouldShow() && this._target === 'shown') status = 'live';
         return { themes:this._themes, index:this._index, active:this._settings.theme, status,
-            enabled:this._settings.enabled, glow:this._settings.glow };
+            enabled:this._settings.enabled, glow:this._settings.glow, wheel:this._wheel.active };
     }
 
     _action(action, step) {
@@ -282,9 +363,11 @@ class Themes extends OnlineApp {
         if (action === 'browse') {
             if (!this._themes.length) return;
             this._index = wrap(this._index + step, this._themes.length);
+            this._showPicker();
             this._render(true, step);
             return;
         }
+        this._dismissPicker(false);
         if (action === 'apply') {
             const t = this._themes[this._index];
             if (!t) return;
@@ -320,6 +403,10 @@ class Themes extends OnlineApp {
             if (this._components[C.preview]) this._preview = new NativePreview(rhmi,this._components[C.preview],this._assets,logger);
             this._gallery = new Gallery(this._assets,logger,() => this._galleryState(),
                 (action,step) => this._action(action,step), () => this._render(true));
+            this._gallery.gpu.on('state', s => { if (!s.onScreen || !s.front) this._leavePicker(); });
+            this._gallery.gpu.on('close', () => this._leavePicker());
+            this._gallery.gpu.on('closed', () => this._leavePicker());
+            this._gallery.gpu.on('renderer-error', () => this._leavePicker());
         }
         rhmi.on('userEvent', (ev) => {
             const entry = ev && this._actionById[Number(ev.sourceId)];
@@ -344,6 +431,7 @@ class Themes extends OnlineApp {
                 if (this._gallery) { this._gallery.open(); this._gallery.show(true); }
                 this._render(true);
             } else {
+                this._leavePicker();
                 if (this._gallery) this._gallery.show(false);
                 this._hideTimer = setTimeout(() => this._setVisible(false), HIDE_SETTLE_MS);
             }
@@ -408,6 +496,7 @@ class Themes extends OnlineApp {
     _setVisible(visible) {
         if (this._stopping || this._visible === visible) return;
         this._visible = visible;
+        if (!visible) this._leavePicker();
         clearTimeout(this._hideTimer);
         logger.info(`page ${visible ? 'visible' : 'hidden'}`);
         if (this._gallery) this._gallery.show(visible && this._pageVisible);
@@ -498,6 +587,7 @@ class Themes extends OnlineApp {
         if (this._stopping) return this._stopping;
         logger.info(`${APP_ID} shutting down (${reason})`);
         if (this._gate) clearInterval(this._gate);
+        this._leavePicker();
         if (this._loading) this._loading.stop();
         if (this._theme) this._theme.stop();
         if (this._car) this._car.stop();

@@ -105,6 +105,10 @@ try {
     assert(!gallery.shown && !gpu.grabbing);
     ready(7);
     assert(gpu.visible && gpu.grabbing && gpu.claims.length === 1 && frames > 0);
+    state.wheel = true;
+    gallery.paint();
+    state.wheel = false;
+    gallery.paint();
     words(0x4d520102, [1, 1, 1]);
     knob(0);
     knob(65534);
