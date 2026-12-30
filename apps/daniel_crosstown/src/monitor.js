@@ -4,6 +4,7 @@ const fields = {
     'de.bmw.infotainment.vehicle.Vehicle2': { statusCarSpeed2: ['speed', 'speedVehicleCentreOfGravity', true] },
     'de.bmw.infotainment.vehicle.CDS': {
         statusEngineSpeed2: ['rpm', 'actualValueRPMEngineCrankshaft', true],
+        statusEngineStatus: ['engine', 'statusEngineRunDrive', true],
         statusHandBrake: ['parkBrake', 'statusContactHandBrake', true]
     },
     'de.bmw.infrastructure.VehicleInformation': {
@@ -20,6 +21,14 @@ const fields = {
 const enums = {
     stage: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'P', 2: 'R', 3: 'N', 4: 'D' },
     selection: { P: 'P', R: 'R', N: 'N', D: 'D', 1: 'N', 2: 'R', 3: 'P' },
+    engine: {
+        MOTOR_AUS: 'off',
+        MOTOR_STARTET: 'starting',
+        MOTOR_LAEUFT: 'running',
+        0: 'off',
+        1: 'starting',
+        2: 'running'
+    },
     parkBrake: { HANDBREMSE_ANGEZOGEN: 'set', HANDBREMSE_GELOEST: 'off', 2: 'set', 1: 'off' },
     state: {
         WOHNEN: 'standby',
@@ -53,6 +62,7 @@ function decode(key, x) {
 class Monitor {
     constructor(now) {
         this.now = now || Date.now;
+        this.connections = Object.create(null);
         this.reset();
     }
     reset() {
@@ -67,6 +77,23 @@ class Monitor {
         const t = this.now(),
             v = decode(key, raw);
         const s = this.samples[key] || (this.samples[key] = { events: [], count: 0, peak: 0 });
+        if (v === null) {
+            s.rejected = (s.rejected || 0) + 1;
+            // Only record a bounded scalar diagnostic, never entire vehicle messages.
+            s.reason =
+                raw === undefined
+                    ? 'no member'
+                    : raw === null
+                      ? 'empty'
+                      : Number.isFinite(raw)
+                        ? String(raw).slice(0, 10)
+                        : typeof raw === 'string' && /^[A-Z0-9_]+$/.test(raw)
+                          ? raw.slice(0, 16)
+                          : typeof raw;
+        } else if (key === 'angle' || key === 'alternate' || key === 'gas') {
+            s.low = s.count ? Math.min(s.low, v) : v;
+            s.high = s.count ? Math.max(s.high, v) : v;
+        }
         s.v = v;
         s.t = t;
         if (v === null) return;
@@ -81,6 +108,26 @@ class Monitor {
         return s && age >= 0 && age < 2500 ? s.v : null;
     }
     // This is a static receipt summary, never a driving or game permission.
+    inputSnapshot() {
+        const describe = (key) => {
+            const s = this.samples[key];
+            if (!s) return this.connections[key] || 'waiting';
+            if (!s.count) return 'invalid ' + s.reason + ' x' + s.rejected;
+            return s.count + ' valid / span ' + (s.high - s.low) + (s.rejected ? ' / ' + s.rejected + ' bad' : '');
+        };
+        const diagnostic = (key) => {
+            const s = this.samples[key];
+            if (!s) return 'none';
+            if (s.v === null) return 'bad ' + s.reason;
+            return this.value(key) === null ? 'old' : 'seen';
+        };
+        return [
+            'Wheel A: ' + describe('angle'),
+            'Wheel B: ' + describe('alternate'),
+            'Gas: ' + describe('gas'),
+            'RPM ' + diagnostic('rpm') + ' / park brake ' + diagnostic('parkBrake')
+        ];
+    }
     snapshot() {
         const seen = (k) =>
             !this.samples[k]
@@ -94,7 +141,7 @@ class Monitor {
             'Snapshot: speed ' + seen('speed') + ' / RPM ' + seen('rpm'),
             'State ' + seen('state') + ' / park brake ' + seen('parkBrake'),
             'Gear A ' + seen('stage') + ' / B ' + seen('selection'),
-            'Wheel ' + (this.count('angle') + this.count('alternate')) + ' / gas ' + this.count('gas') + ' samples'
+            'Engine status: ' + (this.value('engine') || seen('engine'))
         ];
     }
     rows(detail) {
@@ -109,33 +156,36 @@ class Monitor {
         const gear = gears.length && gears.every((g) => g === gears[0]) ? gears[0] : null;
         const summary =
             'Gear ' + (gear || '?') + '   |   Park brake ' + (brake || '?') + '   |   ' + (state || 'State ?');
-        const status =
-            speed === null
-                ? 'Waiting for speed'
-                : speed !== 0
-                  ? 'Motion detected - inputs hidden'
-                  : rpm === null
-                    ? 'Waiting for engine speed'
-                    : rpm !== 0
-                      ? 'Engine speed above zero'
-                      : gear !== 'P'
-                        ? 'Park unconfirmed'
-                        : brake !== 'set'
-                          ? 'Parking brake unconfirmed'
-                          : state !== 'standby'
-                            ? 'Standby unconfirmed'
-                            : 'Standby observed - read only';
+        const engine = read('engine');
+        let status = 'Standby observed - read only';
+        if (speed === null) status = 'Waiting for speed';
+        else if (speed !== 0) status = 'Motion detected - inputs hidden';
+        else if (engine && engine !== 'off') status = 'Engine ' + engine;
+        else if (rpm === null) status = 'Waiting for engine speed';
+        else if (rpm !== 0) status = 'Engine speed above zero';
+        else if (engine !== 'off') status = 'Engine status unconfirmed';
+        else if (gear !== 'P') status = 'Park unconfirmed';
+        else if (brake !== 'set') status = 'Parking brake unconfirmed';
+        else if (state !== 'standby') status = 'Standby unconfirmed';
         if (
             detail &&
             (speed === null || speed === 0) &&
             (rpm === null || rpm === 0) &&
+            (!engine || engine === 'off') &&
             gears.every((g) => g === null || g === 'P') &&
             (!state || state === 'standby') &&
             brake !== 'off'
         ) {
-            return detail;
+            return detail.slice();
         }
-        if (speed !== 0 || rpm !== 0 || gear !== 'P' || brake !== 'set' || state !== 'standby') {
+        if (
+            engine !== 'off' ||
+            speed !== 0 ||
+            rpm !== 0 ||
+            gear !== 'P' ||
+            brake !== 'set' ||
+            state !== 'standby'
+        ) {
             return [status, summary, 'Live inputs hidden', 'No game or cluster output'];
         }
 
@@ -184,6 +234,12 @@ class Observer {
         this.monitor.reset();
     }
     connect(name) {
+        const links = this.monitor.connections;
+        const mark = (msg) =>
+            Object.keys(fields[name]).forEach((f) => {
+                links[fields[name][f][0]] = msg;
+            });
+        mark('connecting');
         let proxy;
         Promise.resolve()
             .then(() => this.sdk.buildTypedProxy(name, '1'))
@@ -196,6 +252,7 @@ class Observer {
                 Object.keys(fields[name]).forEach((f) => {
                     const a = proxy[f],
                         spec = fields[name][f];
+                    links[spec[0]] = 'field missing';
                     if (!a) return;
                     let revision = 0,
                         busy = false;
@@ -204,10 +261,17 @@ class Observer {
                         revision++;
                         this.monitor.put(spec[0], v && typeof v === 'object' ? v[spec[1]] : null);
                     };
-                    if (typeof a.subscribe === 'function')
+                    if (typeof a.subscribe === 'function') {
+                        links[spec[0]] = 'subscribing';
                         Promise.resolve()
                             .then(() => a.subscribe(accept))
-                            .catch(() => {});
+                            .then(() => {
+                                links[spec[0]] = 'no packets';
+                            })
+                            .catch(() => {
+                                links[spec[0]] = 'subscribe error';
+                            });
+                    }
                     if (!spec[2] || typeof a.getValue !== 'function') return;
                     const read = () => {
                         if (busy || !this.active) return;
@@ -230,7 +294,7 @@ class Observer {
                     read();
                 })
             )
-            .catch(() => {});
+            .catch(() => mark('unavailable'));
     }
     poll() {
         this.readers.forEach((read) => read());

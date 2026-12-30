@@ -18,7 +18,17 @@ Object.keys(fields).forEach((iface) => {
 });
 let now = 10000;
 const m = new Monitor(() => now);
-const ready = { stage: 'P', selection: 3, state: 5, parkBrake: 2, speed: 0, rpm: 0, angle: -50, gas: 123 };
+const ready = {
+    engine: 'MOTOR_AUS',
+    stage: 'P',
+    selection: 3,
+    state: 5,
+    parkBrake: 2,
+    speed: 0,
+    rpm: 0,
+    angle: -50,
+    gas: 123
+};
 function load(extra) {
     m.reset();
     const data = Object.assign({}, ready, extra);
@@ -82,6 +92,29 @@ for (let i = 0; i < 25; i++) {
     m.put('gas', i);
 }
 assert.strictEqual(m.samples.gas.peak, 20);
+m.reset();
+m.put('rpm', 65535);
+m.put('parkBrake', undefined);
+for (let i = 0; i < 1000; i++) m.put('angle', -6);
+assert.strictEqual(m.inputSnapshot()[0], 'Wheel A: 1000 valid / span 0');
+m.put('angle', 4);
+m.put('alternate', 2);
+assert.strictEqual(m.inputSnapshot()[0], 'Wheel A: 1001 valid / span 10');
+assert.strictEqual(m.inputSnapshot()[1], 'Wheel B: 1 valid / span 0');
+assert(m.inputSnapshot()[3].includes('no member'));
+m.put('gas', 65535);
+assert(m.inputSnapshot()[2].includes('invalid 65535'));
+m.put('gas', 0);
+assert(m.inputSnapshot()[2].includes('1 valid / span 0 / 1 bad'));
+const frozen = Object.freeze(m.inputSnapshot());
+for (let i = 0; i < 500; i++) m.rows(frozen).push('button');
+assert.strictEqual(frozen.length, 4);
+load({ engine: 'MOTOR_LAEUFT' });
+hidden();
+load({ engine: null });
+hidden();
+load({ engine: 1 });
+hidden();
 const settle = () => new Promise((r) => setImmediate(r));
 async function race() {
     let resolve, send;

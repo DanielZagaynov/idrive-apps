@@ -56,12 +56,19 @@ class Crosstown extends OnlineApp {
             if (!this._components[name]) logger.warn(`${name} not found in uiDescription`);
         });
         this._bind(C.more, () => {
-            this._detail = this._detail ? null : this._monitor.snapshot();
+            if (!this._detail) {
+                this._detail = this._monitor.inputSnapshot();
+                this._signals = this._monitor.snapshot();
+            } else if (this._signals) {
+                this._detail = this._signals;
+                this._signals = null;
+            } else this._detail = null;
             this._render(true);
         });
         this._bind(C.reset, () => {
             this._monitor.clearCounts();
             this._detail = null;
+            this._signals = null;
             this._render(true);
         });
         rhmi.on('userEvent', (ev) => {
@@ -153,6 +160,7 @@ class Crosstown extends OnlineApp {
             clearInterval(this._tick);
             this._observer.close();
             this._detail = false;
+            this._signals = null;
             this._render(true);
         }
         clearTimeout(this._hideTimer);
@@ -212,7 +220,10 @@ class Crosstown extends OnlineApp {
 
     _render(force) {
         const rows = this._monitor.rows(this._detail);
-        rows.push(this._detail ? 'Back to overview' : 'Signal snapshot', 'Reset sample counts');
+        rows.push(
+            this._detail ? (this._signals ? 'Vehicle signals' : 'Back to overview') : 'Signal snapshot',
+            'Reset sample counts'
+        );
         [C.status, C.state, C.wheel, C.gas, C.more, C.reset].forEach((id, i) => {
             const comp = this._components[id],
                 line = rows[i];

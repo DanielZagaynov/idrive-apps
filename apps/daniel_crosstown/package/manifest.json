@@ -121,6 +121,7 @@
       ],
       "attributes": {
         "statusEngineSpeed2": "rs",
+          "statusEngineStatus": "rs",
         "statusHandBrake": "rs"
       }
     },

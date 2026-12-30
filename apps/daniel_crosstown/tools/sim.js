@@ -172,7 +172,7 @@ const page = (title) => {
     console.log(`  ${title}\n${lines.join('\n')}`);
 };
 const press = (name, twice) => {
-    now += 1000;
+    now += 600;
     byName[name].emit('action', { row: 0 });
     if (twice) rhmi.emit('userEvent', { eventType: 'ACTION', sourceId: byName[name].getId(), parameterMap: {} });
 };
@@ -187,7 +187,7 @@ async function run() {
     assert.strictEqual(availability, 'ENABLED');
     await rhmi.openEntryState(appDescription.application.entryPoints[0].uuid);
     await settle();
-    assert.strictEqual(Object.keys(sinks).length, 9);
+    assert.strictEqual(Object.keys(sinks).length, 10);
     sinks.stage('P');
     sinks.state('WOHNEN');
     sinks.angle(65530);
@@ -199,11 +199,14 @@ async function run() {
     expect('crosstownGas', 'Text', 'Accelerator: 800 raw   |   peak 1/s');
     press('crosstownMore', true);
     await settle();
-    expect('crosstownGas', 'Text', 'Wheel 1 / gas 1 samples');
+    expect('crosstownWheel', 'Text', 'Gas: 1 valid / span 0');
     sinks.gas(700);
     rhmi.emit('restoreHmi');
     await settle();
-    expect('crosstownGas', 'Text', 'Wheel 1 / gas 1 samples');
+    expect('crosstownWheel', 'Text', 'Gas: 1 valid / span 0');
+    press('crosstownMore');
+    await settle();
+    expect('crosstownGas', 'Text', 'Engine status: off');
     press('crosstownReset');
     await settle();
     expect('crosstownGas', 'Text', 'Accelerator: waiting');
@@ -215,6 +218,19 @@ async function run() {
     rhmi.emit('restoreHmi');
     await settle();
     expect('crosstownStatus', 'Text', 'Waiting for speed');
+    sinks.state(5);
+    sinks.selection(3);
+    sinks.rpm(65535);
+    sinks.parkBrake('NICHT_CODIERT');
+    sinks.speed(0);
+    for (let i = 0; i < 100; i++) sinks.angle(i % 4);
+    press('crosstownMore');
+    await settle();
+    page('Invalid RPM and parking brake');
+    expect('crosstownStatus', 'Text', 'Wheel A: 100 valid / span 3');
+    expect('crosstownState', 'Text', 'Wheel B: no packets');
+    expect('crosstownWheel', 'Text', 'Gas: no packets');
+    expect('crosstownGas', 'Text', 'RPM bad 65535 / park brake bad NICHT_CODIERT');
     openState.emit('visible', { visible: false });
     await new Promise((r) => setTimeout(r, 200));
     assert.deepStrictEqual(problems, []);
