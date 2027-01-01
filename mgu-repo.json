@@ -8,6 +8,8 @@
       "title": "AirPlay Mirror", "requires": { "daniel-airplay": "0.1.0" }, "needs": ["renderer"], "mguHmi": ["ID7"] },
     { "id": "daniel_crosstown", "kind": "app", "path": "apps/daniel_crosstown", "build": "unit",
       "title": "Crosstown Inputs", "mguHmi": ["ID7"] },
+    { "id": "daniel_dancinglights", "kind": "app", "path": "apps/daniel_dancinglights", "build": "unit",
+      "title": "Dancing Lights", "mguHmi": ["ID7"] },
     { "id": "daniel_lanehop", "kind": "app", "path": "apps/daniel_lanehop", "build": "unit",
       "title": "Games", "needs": ["renderer"], "mguHmi": ["ID7"] },
     { "id": "daniel-airplay", "kind": "tool", "path": "tools/daniel-airplay",

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "daniel_dancinglights",
+  "version": "0.1.0",
+  "tree": "package",
+  "modules": [
+    "src/dancinglights.js",
+    "src/lights.js",
+    "src/lamps.js",
+    "src/dance.js",
+    "src/link.js",
+    "src/car.js"
+  ],
+  "sdk": [
+    "oap-sdk/src/core/OnlineApp.js",
+    "oap-sdk/src/logging/logging",
+    "oap-sdk/src/someip/someipBuilders"
+  ]
+}

@@ -21,6 +21,8 @@ Also in this repo:
 - **[Crosstown Inputs](apps/daniel_crosstown/README.md)** (iDrive 7) is an optional read-only monitor for checking which controller signals reach the head unit in standby.
 - **[Cluster Themes](apps/daniel_themes/README.md)** (iDrive 7) includes 17
   live gauge designs and a parked theme picker.
+- **[Dancing Lights](apps/daniel_dancinglights/README.md)** (iDrive 7) makes the
+  ambient light spread from the dash centre with rpm.
 - **[Games](apps/daniel_lanehop/README.md)** (iDrive 7) includes 12 offline
   games for the controller and touchscreen while parked. Updating Lane Hop
   installs the library under the same app ID, `daniel_lanehop`.
